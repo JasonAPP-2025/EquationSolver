@@ -69,6 +69,7 @@ IPad主屏幕应用-方程求解/
 ├─ doc/                     界面截图（ui_overview.png / ui_portrait.png / ui_graph.png / ui_angle.png）
 ├─ tests/run_tests.mjs      原 38 个用例 + 不等式 + 反三角 / 立方根 / 度分秒 / 三角形 + 预览 / 图像 / 按键 / 选区 / PWA 资产断言
 ├─ start_server.bat         一键启动局域网静态服务器并显示本机 IPv4
+├─ serve.py                 局域网静态服务器（Cache-Control: no-store，禁用 Safari 旧缓存）
 ├─ package.json             `npm test` 入口（仅用于本地 Node 测试，不影响静态部署）
 ├─ veer-*.jpeg              用户提供的两张原始图标素材
 └─ README.md
@@ -80,10 +81,14 @@ IPad主屏幕应用-方程求解/
 
 ```bat
 cd /d E:\chuxuan\me-test\IPad主屏幕应用-方程求解
-python -m http.server 8080 --bind 0.0.0.0
+python serve.py 8080
 ```
 
-`start_server.bat` 会列出本机 IPv4 地址并启动静态服务器，方便直接抄地址给 iPad。
+`start_server.bat` 会列出本机 IPv4 地址并启动 `serve.py`（所有响应带 `Cache-Control: no-store`）。
+
+> 为什么不用 `python -m http.server`：它只发 `Last-Modified`、不发 `Cache-Control`，Safari 会对 ES 模块做启发式缓存，出现 **HTML 已更新、js 还是旧版**（新页签有界面但按键没功能、∛ 键缺失）。`serve.py` 禁用缓存，从根上避免这种“半更新”。
+>
+> 若 iPad 之前访问过旧版本且仍显示旧界面：用无痕浏览打开一次确认，或到 设置 → Safari → 高级 → 网站数据 中删除该 IP 的站点数据；新版本 `index.html` 已通过 `?v=1.5` 强制浏览器重新拉取全部 js/css，正常刷新即可更新。
 
 1. 首次运行 Windows 防火墙会询问是否允许 Python 访问网络，选择“允许专用网络”。
 2. 在 PC 上用 `ipconfig` 查看无线网卡 IPv4 地址，例如 `192.168.1.100`。
@@ -114,7 +119,11 @@ git push -u origin main
    - Branch 选 **main**，目录选 **/(root)**，点 **Save**
 4. 等待 1–2 分钟，访问 `https://<user>.github.io/<repo>/`。项目内全部使用相对路径，`manifest.webmanifest`、`sw.js` 与图标在子路径下可直接工作。
 5. 在 iPad Safari 打开该地址 → 分享 → 添加到主屏幕。首次联网加载完成后，全部静态资源会写入缓存，之后断网也可打开并计算。
-6. 以后更新代码并推送后，同步递增两处版本标识：`sw.js` 顶部的 `const CACHE = 'equation-solver-v4';`（如改为 `v5`）与 `index.html` 标题旁的 `brand-ver`（如 `v1.5 · 2026-12-23`），确保已安装设备拿到新缓存。
+6. 以后更新代码并推送后，同步递增以下版本标识，确保已安装设备拿到新模块：
+   - `sw.js` 顶部的 `const CACHE = 'equation-solver-v5';`（如改为 `v6`）；
+   - `index.html` 标题旁的 `brand-ver`（如 `v1.6 · 2026-12-23`）；
+   - `index.html` 中 `css/app.css?v=1.5`、`js/app.js?v=1.5`，以及 `js/*.js` 之间所有相对 `import ... from './xxx.js?v=1.5'` 的版本参数（全部改成同一个新版本号）。
+   三处保持一致，浏览器才会把新文件当成新 URL 重新拉取，旧缓存自然失效。
 
 > 自动部署（不需要网页点击）：完整步骤、命令与验收脚本见 [`doc/自动部署-GitHub-Pages.md`](doc/自动部署-GitHub-Pages.md)，可直接复用参数化脚本 [`doc/deploy-github-pages.ps1`](doc/deploy-github-pages.ps1)。
 
@@ -125,7 +134,7 @@ npm test
 # 等价于 node tests/run_tests.mjs
 ```
 
-当前 **264 项断言全部通过**，覆盖：
+当前 **270 项断言全部通过**，覆盖：
 
 - 原 VB6 自测的 38 个用例：一次 / 二次 / 复根 / 三次 / 四次 / 五次、分式与增根、指数、对数、三角 13 根、无解、恒等式、线性与非线性方程组、参数方程 6 例、表达式计算 9 例、解析错误等
 - 不等式（通用区间法）：线性 / 二次 / 单点解 / 偶重根 / 有理式定义域断点 / 根式 / 对数 / 绝对值 / 三次多区间 / 常数不等式 / Unicode 与全角关系符 / 含参、多变量、不等式组、混用与空边界的错误提示，共 30 项
@@ -134,9 +143,9 @@ npm test
 - 2D 预览结构：根号（含根指数）、分数、上标、多方程分段、不等号关系符、非法输入占位
 - 小键盘：6 页 × 24 键说明非空、`√` / `∛` 键位分布、`符号` 页 `>` `<` `≥` `≤` 键、反三角函数页与三角形页按键、函数提示 `(x)` 写法、选区套用 11 条规则
 - 函数图像：网格步长、默认视野覆盖全部实根、参数代入后 `y(0)=5` / `y(1)=28`、不等式解集区间与临界点视野、角度图默认视野、三角形图默认视野
-- PWA 资产：manifest、PNG 图标尺寸、HTML PWA 元信息、Service Worker 缓存清单与无外部 CDN 依赖
+- PWA 资产：manifest、PNG 图标尺寸、HTML PWA 元信息、Service Worker 缓存清单与无外部 CDN 依赖；缓存治理（入口与模块导入 `?v=` 版本参数、`brand-ver`、`CACHE v5`、`fetch(..., {cache:'no-store'})`、`serve.py` 与 `start_server.bat`）
 
-此外用无头 Chrome 对 1180×820 横屏与 820×1180 竖屏做了 22 项基础界面自检 + 16 项不等式界面自检 + 38 项新功能界面自检（6 页签、反三角键、`arccot(1/√3)` 求解与角度图、单位圆开/关切换、`72^(1/3)` 素因数分解、三角形实时面板 10 项参数与黄/灰标识、两解切换、三角形图表与单位圆按钮隐藏、点击图形切回小键盘、无横向溢出、无控制台错误、Service Worker 激活 `equation-solver-v4`）。
+此外用无头 Chrome 对 1180×820 横屏与 820×1180 竖屏做了 22 项基础界面自检 + 16 项不等式界面自检 + 38 项新功能界面自检（6 页签、反三角键、`arccot(1/√3)` 求解与角度图、单位圆开/关切换、`72^(1/3)` 素因数分解、三角形实时面板 10 项参数与黄/灰标识、两解切换、三角形图表与单位圆按钮隐藏、点击图形切回小键盘、无横向溢出、无控制台错误、Service Worker 激活 `equation-solver-v5`）。
 
 ## 使用示例
 

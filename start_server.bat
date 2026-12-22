@@ -13,7 +13,7 @@ echo 2. Open Safari on iPad:  http://[PC-IPv4]:8080/
 echo 3. If Windows Firewall asks, allow Python on private networks.
 echo 4. Press Ctrl+C to stop the server.
 echo.
-python -m http.server 8080 --bind 0.0.0.0
+python serve.py 8080
 if errorlevel 1 (
   echo.
   echo Failed to start. Please install Python 3 and make sure "python" is in PATH.

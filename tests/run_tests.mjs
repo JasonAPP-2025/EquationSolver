@@ -543,6 +543,21 @@ console.log('== 7. 函数图像视野与资产 ==');
   }
   chk('sw cached assets exist', swOk, assets.join(','));
   chk('sw has install/activate/fetch', sw.includes("addEventListener('install'") && sw.includes("addEventListener('activate'") && sw.includes("addEventListener('fetch'"));
+  // 缓存治理：入口与模块导入带 ?v= 版本参数，SW 网络优先且绕过 HTTP 缓存
+  chk('html versioned app.js/css', html.includes('js/app.js?v=1.5') && html.includes('css/app.css?v=1.5'));
+  chk('brand-ver v1.5', html.includes('brand-ver">v1.5 · 2026-12-22'));
+  chk('sw cache v5 + no-store', sw.includes("equation-solver-v5") && sw.includes("cache: 'no-store'") && sw.includes('ignoreSearch: true'));
+  const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+  let impOk = true, impBad = [];
+  for (const f of jsFiles) {
+    const src = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
+    for (const m of src.matchAll(/from '(\.\/[^']+)'/g)) {
+      if (!/\?v=\d+(\.\d+)*$/.test(m[1])) { impOk = false; impBad.push(`${f}:${m[1]}`); }
+    }
+  }
+  chk('js imports versioned', impOk, impBad.join(','));
+  chk('serve.py exists with no-store', fs.existsSync(path.join(ROOT, 'serve.py')) && fs.readFileSync(path.join(ROOT, 'serve.py'), 'utf8').includes('no-store'));
+  chk('start_server uses serve.py', fs.readFileSync(path.join(ROOT, 'start_server.bat'), 'utf8').includes('python serve.py 8080'));
 }
 
 console.log('');

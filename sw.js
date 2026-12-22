@@ -1,5 +1,5 @@
 // 离线缓存 Service Worker
-const CACHE = 'equation-solver-v4';
+const CACHE = 'equation-solver-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -39,9 +39,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === 'navigate') {
-    // 页面导航：网络优先，离线回退到缓存首页
+    // 页面导航：网络优先（绕过 HTTP 缓存），离线回退到缓存首页
     event.respondWith(
-      fetch(req).then((res) => {
+      fetch(req, { cache: 'no-store' }).then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((cache) => cache.put('./index.html', copy)).catch(() => {});
         return res;
@@ -50,14 +50,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 静态资源：网络优先（拿最新），失败时回退缓存（离线可用）
+  // 静态资源：网络优先且绕过 HTTP 缓存（避免 Safari 复用旧 js/css），失败时回退缓存（离线可用）
+  // 资源 URL 带 ?v= 版本参数，离线回退时忽略查询串匹配已缓存文件
   event.respondWith(
-    fetch(req).then((res) => {
+    fetch(req, { cache: 'no-store' }).then((res) => {
       if (res && res.ok) {
         const copy = res.clone();
         caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
       }
       return res;
-    }).catch(() => caches.match(req))
+    }).catch(() => caches.match(req, { ignoreSearch: true }))
   );
 });

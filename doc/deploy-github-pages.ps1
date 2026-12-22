@@ -55,34 +55,71 @@ if (-not $ProjectDir) {
   $ProjectDir = Split-Path -Parent $PSScriptRoot
 }
 
+# 用户 profile 可能执行 chcp 65001 等命令，导致 PowerShell 5.1 下 git credential fill
+# 读不到标准输入（fatal: refusing to work with credential missing protocol field）。
+# 检测到尚未以 -NoProfile 运行时，自动用 -NoProfile 重新启动自身并透传参数。
+if (-not $env:GH_DEPLOY_NO_PROFILE) {
+  $env:GH_DEPLOY_NO_PROFILE = "1"
+  $shell = (Get-Process -Id $PID).Path
+  $forward = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "-ProjectDir", $ProjectDir)
+  if ($RepoName) { $forward += @("-RepoName", $RepoName) }
+  if ($Owner) { $forward += @("-Owner", $Owner) }
+  if ($DeployRoot) { $forward += @("-DeployRoot", $DeployRoot) }
+  if ($CommitMessage) { $forward += @("-CommitMessage", $CommitMessage) }
+  if ($SkipTests) { $forward += "-SkipTests" }
+  & $shell @forward
+  exit $LASTEXITCODE
+}
+
 function Write-Step([string]$Message) {
   Write-Host "==> $Message"
 }
 
 function Get-GitHubToken {
-  # 注意：PowerShell 5.1 里用管道把文本喂给 git credential fill 不可靠
-  # （本机实测会报 "refusing to work with credential missing protocol field"），
-  # 这里改用 .NET Process 直接写标准输入。
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = "git"
-  $psi.Arguments = "credential fill"
-  $psi.UseShellExecute = $false
-  $psi.RedirectStandardInput = $true
-  $psi.RedirectStandardOutput = $true
-  $psi.RedirectStandardError = $true
-  $psi.CreateNoWindow = $true
-  $psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0"
-
-  $process = [System.Diagnostics.Process]::Start($psi)
-  $process.StandardInput.Write("protocol=https`nhost=github.com`n`n")
-  $process.StandardInput.Close()
-  $output = $process.StandardOutput.ReadToEnd()
-  $errorText = $process.StandardError.ReadToEnd()
-  $process.WaitForExit()
-
-  if ($process.ExitCode -ne 0) {
-    throw "读取 git 凭据失败：$errorText"
+  # 注意两个本机实测过的坑：
+  # 1) PowerShell 5.1 里用管道把文本喂给 git credential fill 不可靠；
+  # 2) 控制台代码页为 65001 时，git credential fill 会报
+  #    "refusing to work with credential missing protocol field"，切到 936 就正常。
+  # 所以这里用 .NET Process 直接写标准输入，并在调用期间临时切换代码页。
+  $cpResult = Invoke-Native -FilePath "cmd.exe" -Arguments @("/c", "chcp") -Capture
+  $cpText = ($cpResult.Output -join " ")
+  $originalCodePage = 0
+  if ($cpText -match "(\d+)\s*$") {
+    $originalCodePage = [int]$Matches[1]
   }
+  $switched = $false
+  if ($originalCodePage -and $originalCodePage -ne 936) {
+    [void](Invoke-Native -FilePath "cmd.exe" -Arguments @("/c", "chcp 936 >nul") -Capture)
+    $switched = $true
+  }
+
+  try {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "git"
+    $psi.Arguments = "credential fill"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0"
+
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $process.StandardInput.Write("protocol=https`nhost=github.com`n`n")
+    $process.StandardInput.Close()
+    $output = $process.StandardOutput.ReadToEnd()
+    $errorText = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+
+    if ($process.ExitCode -ne 0) {
+      throw "读取 git 凭据失败：$errorText"
+    }
+  } finally {
+    if ($switched) {
+      [void](Invoke-Native -FilePath "cmd.exe" -Arguments @("/c", "chcp $originalCodePage >nul") -Capture)
+    }
+  }
+
   $pass = (($output -split "`n") | Where-Object { $_ -like "password=*" }) -replace "^password=", ""
   if (-not $pass) {
     throw "未找到 github.com 的 git 凭据（Windows 凭据管理器）"

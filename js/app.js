@@ -1,10 +1,10 @@
 // 界面交互：小键盘、2D 预览、求解结果、提示卡片、复制、函数图像
-import { solveRequest } from './solve.js';
-import { renderPreview, renderKeyIcon } from './preview.js';
-import { GraphController } from './graph.js';
-import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js';
-import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js';
-import { parseTriInput, triSolveRequest } from './triangle.js';
+import { solveRequest } from './solve.js?v=1.5';
+import { renderPreview, renderKeyIcon } from './preview.js?v=1.5';
+import { GraphController } from './graph.js?v=1.5';
+import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.5';
+import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.5';
+import { parseTriInput, triSolveRequest } from './triangle.js?v=1.5';
 
 const $ = (id) => document.getElementById(id);
 
