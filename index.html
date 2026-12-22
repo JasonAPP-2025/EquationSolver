@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="方程求解">
+  <meta name="theme-color" content="#f5eee6">
+  <meta name="description" content="仿 numberempire 的分步方程求解器：支持单变量方程、方程组、参数方程、表达式计算、2D 公式预览与函数图像。离线可用，可添加到 iPad 主屏幕。">
+  <title>方程求解 - 分步求解器</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <img class="brand-icon" src="icons/icon-192.png" alt="" width="46" height="46">
+        <div class="brand-text">
+          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.2 · 2026-12-22</span></h1>
+          <p>输入方程或算式，查看 2D 预览、解题步骤、代入验算与函数图像</p>
+        </div>
+      </div>
+      <div class="header-badges" aria-hidden="true">
+        <span class="badge">离线可用</span>
+        <span class="badge badge-accent">iPad 主屏幕</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="panel input-panel" aria-label="输入与小键盘">
+        <div class="formula-box">
+          <div class="field-head">
+            <label for="formula">输入方程或表达式</label>
+            <span class="field-hint">点右侧【求解】开始 · 多个方程用逗号分隔</span>
+          </div>
+          <div class="formula-row">
+            <input id="formula" class="formula-input" type="text" inputmode="text"
+                   autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                   placeholder="例如：x^2 - 5x + 6 = 0" aria-label="方程或表达式">
+            <button type="button" id="btnSolve" class="btn btn-primary solve-btn">求解</button>
+          </div>
+          <div class="vars-row">
+            <label for="vars">变量：</label>
+            <input id="vars" class="vars-input" type="text" value="x" autocomplete="off"
+                   autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="求解变量">
+            <span class="vars-hint">多个变量用英文逗号分隔；单方程中未列出的字母视为符号参数</span>
+          </div>
+          <div class="preview-row">
+            <span class="preview-label">预览</span>
+            <div class="preview-frame">
+              <canvas id="previewCanvas" aria-label="公式 2D 预览"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="keypad-box">
+          <div class="tabs" role="tablist" aria-label="小键盘分组">
+            <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="0">123</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="1">三角函数</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="2">f(x)</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="3">符号</button>
+          </div>
+          <div id="keypadGrid" class="keypad-grid" role="group" aria-label="小键盘"></div>
+          <div class="actions-row" role="group" aria-label="光标与编辑">
+            <button type="button" class="key key-action" data-action="left" aria-label="光标左移">← 左移</button>
+            <button type="button" class="key key-action" data-action="right" aria-label="光标右移">右移 →</button>
+            <button type="button" class="key key-action" data-action="back" aria-label="退格">退格</button>
+            <button type="button" class="key key-clear" data-action="clear" aria-label="清除公式">清除公式</button>
+          </div>
+        </div>
+
+        <div class="examples-row">
+          <span class="examples-label">示例</span>
+          <div class="chips" id="exampleChips">
+            <button type="button" class="chip" data-formula="2x+3=7" data-vars="x">2x+3=7</button>
+            <button type="button" class="chip" data-formula="x^2-5x+6=0" data-vars="x">x^2-5x+6=0</button>
+            <button type="button" class="chip" data-formula="1/x+1/(x+1)=1" data-vars="x">1/x+1/(x+1)=1</button>
+            <button type="button" class="chip" data-formula="sin(x)=0" data-vars="x">sin(x)=0</button>
+            <button type="button" class="chip" data-formula="x+y=5, x-y=1" data-vars="x,y">方程组</button>
+            <button type="button" class="chip" data-formula="sqrt(2)" data-vars="x">sqrt(2)</button>
+            <button type="button" class="chip" data-formula="a*x^2=2*x^2+4" data-vars="x">含参方程</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel result-panel" aria-label="结果">
+        <div class="summary-card" id="summaryCard">
+          <div class="summary-head">
+            <span class="summary-label" id="summaryLabel">结果</span>
+            <span class="summary-state" id="summaryState">等待输入</span>
+          </div>
+          <div id="summary" class="summary-text" role="status" aria-live="polite">输入方程后点击“求解”，或点小键盘下方的示例。</div>
+        </div>
+
+        <div class="text-columns">
+          <div class="text-card">
+            <div class="text-head">
+              <h2>解题步骤</h2>
+              <div class="head-actions">
+                <button type="button" id="btnGraph" class="btn btn-soft" disabled>图表显示</button>
+                <button type="button" id="btnCopySteps" class="btn btn-soft">复制步骤</button>
+              </div>
+            </div>
+            <pre id="steps" class="text-body" tabindex="0">等待求解……</pre>
+          </div>
+          <div class="text-card">
+            <div class="text-head">
+              <h2>验算过程</h2>
+              <div class="head-actions">
+                <button type="button" id="btnCopyVerify" class="btn btn-soft">复制验算</button>
+              </div>
+            </div>
+            <pre id="verify" class="text-body" tabindex="0">每个候选解都会代回原方程，输出左右两边与残差。</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span>所有计算在本机浏览器完成 · 无网络也可使用</span>
+      <span class="footer-sep">·</span>
+      <span>仿 numberempire 方程求解器 · 支持实根 / 复根 / 方程组 / 参数方程 / 函数图像</span>
+    </footer>
+  </div>
+
+  <!-- 按键说明卡片（自绘气泡风格） -->
+  <div id="tooltip" class="tooltip hidden" role="tooltip" aria-hidden="true">
+    <div class="tooltip-title" id="tooltipTitle"></div>
+    <div class="tooltip-desc" id="tooltipDesc"></div>
+  </div>
+
+  <!-- 函数图像窗口 -->
+  <div id="graphModal" class="modal hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-label="函数图像">
+    <div class="graph-dialog">
+      <div class="graph-head">
+        <div class="graph-title-wrap">
+          <h2>函数图像</h2>
+          <span id="graphInfo" class="graph-info"></span>
+        </div>
+        <div class="graph-tools">
+          <button type="button" class="btn btn-soft" id="graphZoomIn" aria-label="放大">放大 +</button>
+          <button type="button" class="btn btn-soft" id="graphZoomOut" aria-label="缩小">缩小 −</button>
+          <button type="button" class="btn btn-soft" id="graphReset">复位</button>
+          <button type="button" class="btn btn-soft" id="graphGrid" aria-pressed="true">网格</button>
+          <button type="button" class="btn btn-soft" id="graphRoots" aria-pressed="true">根标记</button>
+          <button type="button" class="btn btn-close" id="graphClose" aria-label="关闭图像窗口">关闭</button>
+        </div>
+      </div>
+      <div class="graph-canvas-wrap">
+        <canvas id="graphCanvas" aria-label="函数图像画布"></canvas>
+      </div>
+      <div class="graph-foot">
+        <span id="graphStatus">拖动平移 · 双指或滚轮缩放 · 双击复位</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

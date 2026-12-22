@@ -1,0 +1,11 @@
+{
+  "name": "equation-solver-ipad",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "方程求解 - iPad 主屏幕 PWA（纯前端离线运行）",
+  "scripts": {
+    "start": "python -m http.server 8080",
+    "test": "node tests/run_tests.mjs"
+  }
+}
