@@ -281,19 +281,42 @@ if ($pagesResp.Code -eq 404) {
 
 $url = "https://$($Owner.ToLower()).github.io/$RepoName/"
 Write-Step "等待线上地址生效：$url"
+
+# 如果项目带有 Service Worker，先把本地 sw.js 里的 CACHE 版本号取出来；
+# 线上首页 200 可能还是旧部署，线上 sw.js 出现新的 CACHE 版本号才算真正更新完成。
+$cacheMarker = ""
+$swFile = Join-Path $ProjectDir "sw.js"
+if (Test-Path -LiteralPath $swFile) {
+  $swText = [System.IO.File]::ReadAllText($swFile, [System.Text.Encoding]::UTF8)
+  if ($swText -match "const\s+CACHE\s*=\s*['""]([^'""]+)['""]") {
+    $cacheMarker = $Matches[1]
+  }
+}
+if ($cacheMarker) {
+  Write-Host "等待线上 sw.js 出现缓存版本：$cacheMarker"
+}
+
 $ready = $false
 for ($i = 0; $i -lt 24; $i++) {
   $result = Invoke-Native -FilePath "curl.exe" -Arguments @("-sS", "-o", "NUL", "-m", "20", "-w", "%{http_code}", $url) -Capture
   $code = $result.Output | Select-Object -Last 1
   if ($code -eq "200") {
-    $ready = $true
-    break
+    if (-not $cacheMarker) {
+      $ready = $true
+      break
+    }
+    $swResult = Invoke-Native -FilePath "curl.exe" -Arguments @("-sS", "-m", "20", ($url + "sw.js")) -Capture
+    $liveSw = ($swResult.Output -join "`n")
+    if ($liveSw -like "*$cacheMarker*") {
+      $ready = $true
+      break
+    }
   }
   Start-Sleep -Seconds 10
 }
 
 if (-not $ready) {
-  throw "等待超时（约 4 分钟未返回 200），请稍后手动打开 $url"
+  throw "等待超时（约 4 分钟未确认新版本已上线），请稍后手动打开 $url"
 }
 
 $hash = (Invoke-Native -FilePath "git" -Arguments @("-C", $deployDir, "rev-parse", "--short", "HEAD") -Capture).Output | Select-Object -Last 1

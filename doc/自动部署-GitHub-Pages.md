@@ -152,6 +152,8 @@ foreach ($p in @("/", "/sw.js", "/manifest.webmanifest", "/css/app.css", "/js/ap
 
 本次：`waiting (404)` 4 次后 `ready after 40s`，所有资源 `200`。
 
+> 注意：对带 Service Worker 的 PWA，首页返回 200 只能说明「旧部署还在」，不代表新版本已生效。每次部署后还应检查线上 `sw.js` 是否已经出现本地 `sw.js` 里的 `CACHE` 版本号（例如 `equation-solver-v3`），出现后才算真正发布完成。`deploy-github-pages.ps1` 已内置这个等待逻辑。
+
 ---
 
 ## 4. 无头 Chrome 验收（推荐）
@@ -228,6 +230,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 | `POST /user/repos` 返回 422 | 仓库已存在 | 跳过创建，直接 clone / push |
 | `POST /pages` 返回 409 | Pages 已开启 | 用 `PUT` 同一地址、同一 body 更新 source |
 | 开启 Pages 后前几十秒一直 404 | Pages 构建需要时间 | 每 10 秒轮询，本次约 40 秒，可等到 2 分钟 |
+| 首页已 200，但 iPad 打开还是旧版 | Pages 还在发布旧部署，或 SW 缓存了旧版本 | 轮询线上 `sw.js` 是否出现新 `CACHE` 版本号；同时确认本地 `sw.js` 与 `brand-ver` 已递增 |
 | 线上子路径下 JS/CSS 404 | 项目里有 `/js/...` 绝对路径 | 全部改为相对路径，`start_url`/`scope` 设为 `./` |
 | 页面中文乱码 | 文件不是 UTF-8 | 用 UTF-8 保存 HTML/JS/CSS |
 | 更新后 iPad 还是旧版 | Service Worker 缓存了旧版本 | 同时改 `sw.js` 的 `CACHE`（如 `v2` → `v3`）和 `index.html` 的 `brand-ver` |
