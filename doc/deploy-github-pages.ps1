@@ -60,12 +60,34 @@ function Write-Step([string]$Message) {
 }
 
 function Get-GitHubToken {
-  $cred = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
-  $pass = (($cred -split "`n") | Where-Object { $_ -like "password=*" }) -replace "^password=", ""
+  # 注意：PowerShell 5.1 里用管道把文本喂给 git credential fill 不可靠
+  # （本机实测会报 "refusing to work with credential missing protocol field"），
+  # 这里改用 .NET Process 直接写标准输入。
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "git"
+  $psi.Arguments = "credential fill"
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardInput = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0"
+
+  $process = [System.Diagnostics.Process]::Start($psi)
+  $process.StandardInput.Write("protocol=https`nhost=github.com`n`n")
+  $process.StandardInput.Close()
+  $output = $process.StandardOutput.ReadToEnd()
+  $errorText = $process.StandardError.ReadToEnd()
+  $process.WaitForExit()
+
+  if ($process.ExitCode -ne 0) {
+    throw "读取 git 凭据失败：$errorText"
+  }
+  $pass = (($output -split "`n") | Where-Object { $_ -like "password=*" }) -replace "^password=", ""
   if (-not $pass) {
     throw "未找到 github.com 的 git 凭据（Windows 凭据管理器）"
   }
-  return $pass
+  return $pass.Trim()
 }
 
 # 运行原生命令时临时放宽 ErrorActionPreference，避免 git/curl 的 stderr 被当成终止错误

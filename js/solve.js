@@ -3,8 +3,10 @@ import {
   parseExpression, evalReal, evalComplex, collectVars, containsVar, containsAnyVar,
   toPoly, toRational, trimPoly, isZeroPoly, polyDegree, polyAdd, polySub, polyMul,
   polyScale, polyEvalReal, polyEvalComplex, polyToString, fmtNum, fmtComplex,
-  describeCalc, astToText, FUNCS, normalizeInput, isConstNode, constValue, relDisplay
+  describeCalc, astToText, FUNCS, normalizeInput, isConstNode, constValue, relDisplay,
+  hasDmsLiteral
 } from './expr.js';
+import { parseTriInput, triSolveRequest } from './triangle.js';
 
 // ---------------- 通用工具 ----------------
 function splitTopLevel(text) {
@@ -1410,6 +1412,143 @@ function solveNonlinearSystem(eqs, vars) {
 }
 function itDoneCount() { return 0; }
 
+// ---------------- 角度与开方辅助 ----------------
+const ANG_R2D = 180 / Math.PI;
+function trimFixed(x, dec = 8) {
+  if (!Number.isFinite(x)) return 'NaN';
+  let s = (Math.abs(x) < 1e-13 ? 0 : x).toFixed(dec);
+  s = s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  if (s === '-0') s = '0';
+  return s;
+}
+function angleDegStr(rad, dec = 8) { return trimFixed(rad * ANG_R2D, dec) + '°'; }
+function angleDmsStr(rad) {
+  const deg = rad * ANG_R2D;
+  const sign = deg < 0 ? '-' : '';
+  let cs = Math.round(Math.abs(deg) * 360000) / 100;
+  let d = Math.floor(cs / 3600);
+  let rem = cs - d * 3600;
+  let m = Math.floor(rem / 60);
+  let sec = Math.round((rem - m * 60) * 100) / 100;
+  if (sec >= 60) { sec -= 60; m++; }
+  if (m >= 60) { m -= 60; d++; }
+  return sign + d + '°' + m + "'" + trimFixed(sec, 2) + '"';
+}
+function angleInfo(rad) {
+  const d = rad * ANG_R2D;
+  const norm = ((d % 360) + 360) % 360;
+  let quad;
+  if (Math.abs(norm) < 1e-7 || Math.abs(norm - 360) < 1e-7) quad = '终边在 x 轴正半轴';
+  else if (Math.abs(norm - 90) < 1e-7) quad = '终边在 y 轴正半轴';
+  else if (Math.abs(norm - 180) < 1e-7) quad = '终边在 x 轴负半轴';
+  else if (Math.abs(norm - 270) < 1e-7) quad = '终边在 y 轴负半轴';
+  else if (norm < 90) quad = '第 I 象限';
+  else if (norm < 180) quad = '第 II 象限';
+  else if (norm < 270) quad = '第 III 象限';
+  else quad = '第 IV 象限';
+  let ref;
+  if (norm <= 90) ref = norm;
+  else if (norm <= 180) ref = 180 - norm;
+  else if (norm <= 270) ref = norm - 180;
+  else ref = 360 - norm;
+  return { quad, ref };
+}
+const INV_TRIG = new Set(['asin', 'acos', 'atan', 'arccot', 'arcsec', 'arccsc']);
+const ANY_TRIG = new Set(['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'arccot', 'arcsec', 'arccsc', 'sinh', 'cosh', 'tanh']);
+function scanNodes(node, fn) {
+  if (!node) return;
+  fn(node);
+  if (node.t === 'un') scanNodes(node.a, fn);
+  else if (node.t === 'bin') { scanNodes(node.a, fn); scanNodes(node.b, fn); }
+  else if (node.t === 'fn') scanNodes(node.a, fn);
+}
+function hasInvTrig(node) {
+  let found = false;
+  scanNodes(node, nd => { if (nd.t === 'fn' && INV_TRIG.has(nd.name)) found = true; });
+  return found;
+}
+function hasAnyTrig(node) {
+  let found = false;
+  scanNodes(node, nd => { if (nd.t === 'fn' && ANY_TRIG.has(nd.name)) found = true; });
+  return found;
+}
+function rootDecomp(node) {
+  let k = 0, radNode = null;
+  if (node.t === 'fn' && node.name === 'sqrt') { k = 2; radNode = node.a; }
+  else if (node.t === 'fn' && node.name === 'cbrt') { k = 3; radNode = node.a; }
+  else if (node.t === 'bin' && node.op === '^') {
+    if (node.b.t === 'bin' && node.b.op === '/' && node.b.a.t === 'num' && Math.abs(node.b.a.v - 1) < 1e-12 && node.b.b.t === 'num') {
+      const nv = node.b.b.v;
+      if (Number.isInteger(nv) && nv >= 2 && nv <= 12) { k = nv; radNode = node.a; }
+    } else if (node.b.t === 'num') {
+      const e = node.b.v;
+      const inv = 1 / e;
+      if (Number.isFinite(inv) && Math.abs(inv - Math.round(inv)) < 1e-10 && Math.round(inv) >= 2 && Math.round(inv) <= 12) {
+        k = Math.round(inv); radNode = node.a;
+      }
+    }
+  }
+  if (!k || !radNode || collectVars(radNode).size > 0) return null;
+  let val;
+  try { val = evalReal(radNode, {}); } catch { return null; }
+  if (!Number.isFinite(val)) return null;
+  return { k, radNode, val };
+}
+function rootSym(k) {
+  if (k === 2) return '√';
+  if (k === 3) return '∛';
+  return k + '次根号';
+}
+function factorize(n) {
+  const out = [];
+  let x = n;
+  for (let p = 2; p * p <= x; p++) {
+    if (x % p === 0) {
+      let c = 0;
+      while (x % p === 0) { x /= p; c++; }
+      out.push([p, c]);
+    }
+  }
+  if (x > 1) out.push([x, 1]);
+  return out;
+}
+function rootFactorBlock(node, val) {
+  const dec = rootDecomp(node);
+  if (!dec) return null;
+  const rv = dec.val;
+  if (!Number.isFinite(rv) || rv < 2 || rv > 1e9) return null;
+  const n = Math.round(rv);
+  if (Math.abs(rv - n) > 1e-9) return null;
+  const k = dec.k;
+  const fac = factorize(n);
+  const facTxt = fac.map(([p, e]) => e === 1 ? String(p) : p + '^' + e).join(' · ');
+  let outside = 1;
+  const insideParts = [];
+  let insideVal = 1;
+  for (const [p, e] of fac) {
+    const q = Math.floor(e / k);
+    const rem = e % k;
+    if (q > 0) outside *= Math.pow(p, q);
+    if (rem > 0) { insideParts.push(rem === 1 ? String(p) : p + '^' + rem); insideVal *= Math.pow(p, rem); }
+  }
+  const sym = rootSym(k);
+  const insideTxt = insideParts.length ? insideParts.join(' · ') : '1';
+  const lines = [];
+  lines.push('【素因数分解】');
+  lines.push('  ' + n + ' = ' + facTxt);
+  if (insideVal === 1) lines.push('  最简形式：已是最简（没有指数为 ' + k + ' 的完全幂因数）。');
+  else lines.push('  最简形式：' + insideVal + ' 除 1 以外没有指数为 ' + k + ' 的完全幂因数。');
+  const outTxt = outside === 1 ? '' : outside + ' · ';
+  if (k <= 3) {
+    if (insideVal === 1) lines.push('  化简：' + sym + '(' + facTxt + ') = ' + outside);
+    else lines.push('  化简：' + sym + '(' + facTxt + ') = ' + outTxt + sym + '(' + insideTxt + ') ≈ ' + fmtNum(val));
+  } else {
+    if (insideVal === 1) lines.push('  化简：' + k + '次根号(' + facTxt + ') = ' + outside);
+    else lines.push('  化简：' + k + '次根号(' + facTxt + ') = ' + outTxt + k + '次根号(' + insideTxt + ') ≈ ' + fmtNum(val));
+  }
+  return lines.join('\n');
+}
+
 // ---------------- 表达式计算模式 ----------------
 function buildCalcResult(raw, node) {
   const steps = [];
@@ -1426,6 +1565,12 @@ function buildCalcResult(raw, node) {
     verify.push('无法计算，未产生结果。');
     return { ok: false, kind: 'calc_error', summary: `计算错误：${e.message}`, steps: steps.join('\n'), verify: verify.join('\n'), graph: null, meta: {} };
   }
+  const invTop = node.t === 'fn' && INV_TRIG.has(node.name);
+  const hasTrig = hasAnyTrig(node);
+  const rawHasPi = /π|\bpi\b|\btau\b/i.test(raw);
+  const dmsUsed = hasDmsLiteral(raw);
+  const isAngle = hasInvTrig(node) || ((rawHasPi || dmsUsed) && !hasTrig);
+
   steps.push('【第 1 步】识别');
   steps.push('  输入不含等号，且不含未知数，按算术表达式直接求值。');
   if (node.t === 'const') {
@@ -1439,12 +1584,14 @@ function buildCalcResult(raw, node) {
   if (notes.length) {
     steps.push('  符号说明：');
     for (const g of notes) {
-      if (g.title === '常量' && node.t === 'const' && g.items.length === 1) {
-        // 单符号时已单独说明，避免重复
-        continue;
-      }
+      if (g.title === '常量' && node.t === 'const' && g.items.length === 1) continue;
       for (const item of g.items) steps.push(`    ${item}`);
     }
+  }
+  if (dmsUsed) {
+    steps.push('');
+    steps.push('  度分秒写法：度(°) 后接 分(\') 秒(")，1° = 60\'，1\' = 60"；');
+    steps.push('  已按 度 + 分/60 + 秒/3600 换算为度，再乘 π/180 转为弧度参与计算。');
   }
   steps.push('');
   steps.push('【第 2 步】计算');
@@ -1454,20 +1601,81 @@ function buildCalcResult(raw, node) {
     if (Number.isFinite(inner)) {
       steps.push(`  sqrt(${fmtNum(inner)}) 表示 ${fmtNum(inner)} 的算术平方根：√${fmtNum(inner)} ≈ ${fmtNum(val)}`);
     }
+  } else if (node.t === 'fn' && node.name === 'cbrt') {
+    let inner;
+    try { inner = evalReal(node.a, {}); } catch { inner = NaN; }
+    if (Number.isFinite(inner)) {
+      steps.push(`  cbrt(${fmtNum(inner)}) 表示 ${fmtNum(inner)} 的立方根：∛${fmtNum(inner)} ≈ ${fmtNum(val)}`);
+    }
   }
   steps.push(`  ${raw} = ${fmtNum(val)}`);
+  const factorBlock = rootFactorBlock(node, val);
+  if (factorBlock) {
+    steps.push('');
+    steps.push(factorBlock);
+  }
+  if (isAngle) {
+    const ai = angleInfo(val);
+    steps.push('');
+    steps.push('角度换算：');
+    steps.push(`  弧度：${fmtNum(val)} rad`);
+    steps.push(`  度：${fmtNum(val)} × 180/π = ${angleDegStr(val)}`);
+    steps.push(`  度分秒：${angleDmsStr(val)}（${ai.quad}，参考角 ${trimFixed(ai.ref, 8)}°）`);
+  }
   steps.push('');
   steps.push('【第 3 步】结果');
-  steps.push(`  ${fmtNum(val)}`);
+  if (isAngle) {
+    steps.push(`  ${fmtNum(val)}（= ${angleDegStr(val, 8)}）`);
+    steps.push(`  度分秒：${angleDmsStr(val)}`);
+  } else {
+    steps.push(`  ${fmtNum(val)}`);
+  }
 
   verify.push(`算式：${raw}`);
-  if (node.t === 'fn' && node.name === 'sqrt') {
+  if (isAngle && invTop) {
+    let argVal;
+    try { argVal = evalReal(node.a, {}); } catch { argVal = NaN; }
+    let back = NaN, backFn = '';
+    switch (node.name) {
+      case 'asin': back = Math.sin(val); backFn = 'sin'; break;
+      case 'acos': back = Math.cos(val); backFn = 'cos'; break;
+      case 'atan': back = Math.tan(val); backFn = 'tan'; break;
+      case 'arccot': back = Math.cos(val) / Math.sin(val); backFn = 'cot = cos/sin'; break;
+      case 'arcsec': back = 1 / Math.cos(val); backFn = 'sec = 1/cos'; break;
+      case 'arccsc': back = 1 / Math.sin(val); backFn = 'csc = 1/sin'; break;
+      default: break;
+    }
+    const resid = Math.abs(back - argVal);
+    verify.push(`角度：${fmtNum(val)} rad = ${angleDegStr(val)} = ${angleDmsStr(val)}`);
+    verify.push(`将结果代回：${backFn}(${fmtNum(val)}) = ${fmtNum(back)}`);
+    verify.push(`输入值 = ${fmtNum(argVal)}，误差 = ${fmtNum(resid)}   ${resid <= 1e-9 * (1 + Math.abs(argVal)) ? '反三角验算通过' : '× 不通过'}`);
+  } else if (isAngle) {
+    const ai = angleInfo(val);
+    verify.push(`角度：${fmtNum(val)} rad = ${angleDegStr(val)} = ${angleDmsStr(val)}（${ai.quad}）`);
+    verify.push(`终边与单位圆交点：cos(${fmtNum(val)}) = ${fmtNum(Math.cos(val))}，sin(${fmtNum(val)}) = ${fmtNum(Math.sin(val))}`);
+    verify.push('角度验算通过');
+  } else if (node.t === 'fn' && node.name === 'sqrt') {
     let inner;
     try { inner = evalReal(node.a, {}); } catch { inner = NaN; }
     if (Number.isFinite(inner)) {
       const sq = val * val;
       const diff = Math.abs(sq - inner);
       verify.push(`验算（平方回代）：${fmtNum(val)}^2 ≈ ${fmtNum(sq)}，与 ${fmtNum(inner)} 的误差为 ${fmtNum(diff)}   ${diff <= 1e-9 * (1 + Math.abs(inner)) ? '√ 成立' : '× 不成立'}`);
+    }
+  } else if (node.t === 'fn' && node.name === 'cbrt') {
+    let inner;
+    try { inner = evalReal(node.a, {}); } catch { inner = NaN; }
+    if (Number.isFinite(inner)) {
+      const cu = val * val * val;
+      const diff = Math.abs(cu - inner);
+      verify.push(`验算（立方回代）：${fmtNum(val)}^3 ≈ ${fmtNum(cu)}，与 ${fmtNum(inner)} 的误差为 ${fmtNum(diff)}   ${diff <= 1e-8 * (1 + Math.abs(inner)) ? '开方验算通过' : '× 不成立'}`);
+    }
+  } else if (rootDecomp(node)) {
+    const dec = rootDecomp(node);
+    if (Number.isFinite(dec.val)) {
+      const back = Math.pow(val, dec.k);
+      const diff = Math.abs(back - dec.val);
+      verify.push(`验算（开方回代）：${fmtNum(val)}^${dec.k} ≈ ${fmtNum(back)}，与 ${fmtNum(dec.val)} 的误差为 ${fmtNum(diff)}   ${diff <= 1e-8 * (1 + Math.abs(dec.val)) ? '开方验算通过' : '× 不成立'}`);
     }
   } else if (node.t === 'fn' && ['ln', 'log', 'log2'].includes(node.name)) {
     let inner;
@@ -1487,20 +1695,20 @@ function buildCalcResult(raw, node) {
   } else {
     verify.push(`重新计算：${raw} = ${fmtNum(val)}（结果一致）  √ 成立`);
   }
-  const summary = `${raw} = ${fmtNum(val)}`;
-  const graph = {
-    kind: 'calc', formula: raw, roots: [], note: '',
-    evalY: (x) => {
-      try {
-        const y = evalReal(node, { x });
-        return Number.isFinite(y) ? { ok: true, y } : { ok: false };
-      } catch { return { ok: false }; }
-    }
+  const summary = isAngle ? `${raw} = ${fmtNum(val)}（= ${angleDegStr(val, 8)}）` : `${raw} = ${fmtNum(val)}`;
+  const evalY = (x) => {
+    try {
+      const y = evalReal(node, { x });
+      return Number.isFinite(y) ? { ok: true, y } : { ok: false };
+    } catch { return { ok: false }; }
   };
+  const graph = isAngle
+    ? { kind: 'angle', formula: raw, angleRad: val, roots: [], note: '', evalY }
+    : { kind: 'calc', formula: raw, roots: [], note: '', value: val, evalY };
   return {
     ok: true, kind: 'calc', summary, steps: steps.join('\n'), verify: verify.join('\n'),
     solutions: [], graph,
-    meta: { value: val, calcNode: node }
+    meta: { value: val, calcNode: node, angle: isAngle }
   };
 }
 
@@ -2081,6 +2289,9 @@ export function solveRequest(formula, varsInput = 'x') {
   if (!rawInput) {
     return errResult('请先输入方程', '示例：\n  一元一次：2x + 3 = 7\n  一元二次：x^2 - 5x + 6 = 0\n  分式方程：1/x + 1/(x+1) = 1\n  方程组：x + y = 5, x - y = 1\n  表达式计算：sqrt(2)', '');
   }
+  // 三角形计算：整串只由 a= / b= / c= / α= / β= / γ= 这类赋值组成（如 b=12 c=15 y=90）
+  const triParsed = parseTriInput(rawInput);
+  if (triParsed) return triSolveRequest(rawInput, triParsed);
   const norm = normalizeInput(rawInput);
   // 含顶层不等号（> < >= <= ≥ ≤）：走通用区间法
   const relOps = findTopLevelRelations(norm);

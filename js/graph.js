@@ -10,7 +10,11 @@ const COL = {
   root: '#e23c3c',
   text: '#37414b',
   frame: '#dfe6ec',
-  shade: 'rgba(110, 185, 130, 0.20)'
+  shade: 'rgba(110, 185, 130, 0.20)',
+  triEdge: '#1f4f8f',
+  triFill: '#e8f7fb',
+  triGray: '#9aa7b1',
+  arc: '#eb6325'
 };
 
 export function niceStep(range, target = 8) {
@@ -27,6 +31,24 @@ export function niceStep(range, target = 8) {
 }
 
 export function computeDefaultView(graphData) {
+  if (graphData.kind === 'angle') {
+    return { xmin: -1.6, xmax: 1.6, ymin: -1.6, ymax: 1.6 };
+  }
+  if (graphData.kind === 'triangle') {
+    const sols = graphData.tri && graphData.tri.solutions ? graphData.tri.solutions : [];
+    if (!sols.length) return { xmin: -1, xmax: 1, ymin: -1, ymax: 1 };
+    let xmin = Infinity, xmax = -Infinity, ymax = 0;
+    for (const t of sols) {
+      const cx = t.b * Math.cos(t.al * Math.PI / 180);
+      const cy = t.b * Math.sin(t.al * Math.PI / 180);
+      xmin = Math.min(xmin, 0, t.c, cx);
+      xmax = Math.max(xmax, 0, t.c, cx);
+      ymax = Math.max(ymax, cy);
+    }
+    const w = xmax - xmin || 1, h = ymax || w;
+    const pad = Math.max(w, h) * 0.12;
+    return { xmin: xmin - pad, xmax: xmax + pad, ymin: -pad, ymax: ymax + pad };
+  }
   const evalY = graphData.evalY;
   const roots = (graphData.roots || []).filter(v => Number.isFinite(v));
   let xmin, xmax;
@@ -102,6 +124,9 @@ export class GraphController {
     this.canvas = refs.canvas;
     this.statusEl = refs.statusEl;
     this.infoEl = refs.infoEl;
+    this.unitBtn = refs.unitBtn || null;
+    this.gridBtn = refs.gridBtn || null;
+    this.rootsBtn = refs.rootsBtn || null;
     this.data = null;
     this.view = null;
     this.initialView = null;
@@ -212,29 +237,138 @@ export class GraphController {
 
   open(data) {
     this.data = data;
-    this.view = computeDefaultView(data);
+    this.view = data.kind === 'triangle' ? this.fitTriangleView(data)
+      : (data.kind === 'angle' ? this.fitAngleView() : computeDefaultView(data));
     this.initialView = { ...this.view };
     this.modal.classList.remove('hidden');
     this.modal.setAttribute('aria-hidden', 'false');
     document.body.classList.add('modal-open');
-    if (this.infoEl) {
-      const bits = [];
-      if (data.kind === 'inequality') {
-        bits.push('y = 左式 − 右式');
-        if (Array.isArray(data.intervals)) bits.push(`阴影为解集区间（${data.intervals.length} 段）`);
-        if (Array.isArray(data.breakpoints) && data.breakpoints.length) bits.push(`临界点 / 断点 ${data.breakpoints.length} 个（红点 / 空心圆）`);
-        if (data.formula) bits.push(`不等式：${data.formula}`);
-      } else {
-        bits.push(`y = ${data.kind === 'calc' ? data.formula : '左式 − 右式'}`);
-        if (data.roots && data.roots.length) bits.push(`实根 ${data.roots.length} 个（红点）`);
-      }
-      if (data.note) bits.push(data.note);
-      this.infoEl.textContent = bits.join(' · ');
-    }
+    this.updateInfo(data);
+    this.updateTools();
     requestAnimationFrame(() => {
       this.draw();
       this.updateStatus();
     });
+  }
+
+  updateInfo(data) {
+    if (!this.infoEl) return;
+    const bits = [];
+    if (data.kind === 'inequality') {
+      bits.push('y = 左式 − 右式');
+      if (Array.isArray(data.intervals)) bits.push(`阴影为解集区间（${data.intervals.length} 段）`);
+      if (Array.isArray(data.breakpoints) && data.breakpoints.length) bits.push(`临界点 / 断点 ${data.breakpoints.length} 个（红点 / 空心圆）`);
+      if (data.formula) bits.push(`不等式：${data.formula}`);
+    } else if (data.kind === 'angle') {
+      const deg = data.angleRad * 180 / Math.PI;
+      bits.push(`角度图：${data.formula || ''} = ${fmtNum(data.angleRad)} rad = ${fmtNum(deg)}°`);
+      bits.push('蓝线为角的终边，橙色弧为旋转方向');
+    } else if (data.kind === 'triangle') {
+      const tri = data.tri || {};
+      bits.push(`三角形：已知 ${tri.knownText || ''}（${tri.typeText || ''}）`);
+      if (tri.solutions && tri.solutions.length === 2) bits.push('实线=解①，虚线=解②');
+    } else {
+      bits.push(`y = ${data.kind === 'calc' ? data.formula : '左式 − 右式'}`);
+      if (data.roots && data.roots.length) bits.push(`实根 ${data.roots.length} 个（红点）`);
+      if (data.kind === 'calc' && Number.isFinite(data.value)) bits.push(`数值 ${fmtNum(data.value)}，可点「单位圆」查看角度`);
+    }
+    if (data.note) bits.push(data.note);
+    this.infoEl.textContent = bits.join(' · ');
+  }
+
+  updateTools() {
+    const d = this.data;
+    const showUnit = !!d && (d.kind === 'calc' || d.kind === 'angle');
+    if (this.unitBtn) {
+      this.unitBtn.hidden = !showUnit;
+      this.unitBtn.disabled = !showUnit;
+      if (showUnit) {
+        const on = d.kind === 'angle';
+        this.unitBtn.textContent = on ? '单位圆：开' : '单位圆：关';
+        this.unitBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    }
+    const flat = !!d && (d.kind === 'triangle' || d.kind === 'angle');
+    if (this.gridBtn) this.gridBtn.disabled = flat;
+    if (this.rootsBtn) this.rootsBtn.disabled = flat;
+  }
+
+  // 表达式函数图 ↔ 单位圆角度图 切换
+  toggleCircle() {
+    const d = this.data;
+    if (!d) return;
+    if (d.kind === 'angle') {
+      const calc = {
+        kind: 'calc', formula: d.formula || '', roots: [], note: '',
+        value: d.angleRad, evalY: d.evalY
+      };
+      this.data = calc;
+      this.view = computeDefaultView(calc);
+    } else if (d.kind === 'calc') {
+      let v = d.value;
+      if (!Number.isFinite(v) && typeof d.evalY === 'function') {
+        try { const r = d.evalY(0); if (r && r.ok) v = r.y; } catch {}
+      }
+      if (!Number.isFinite(v)) return;
+      const angle = {
+        kind: 'angle', formula: d.formula || '', angleRad: v, roots: [], note: '', evalY: d.evalY
+      };
+      this.data = angle;
+      this.view = this.fitAngleView();
+    } else {
+      return;
+    }
+    this.initialView = { ...this.view };
+    this.updateInfo(this.data);
+    this.updateTools();
+    this.draw();
+  }
+
+  fitAngleView() {
+    const rect = this.canvas.getBoundingClientRect();
+    let cssW = rect.width || 800, cssH = rect.height || 500;
+    if (cssW < 10) cssW = 800;
+    if (cssH < 10) cssH = 500;
+    const m = this.margins(cssW, cssH);
+    const plotW = cssW - m.l - m.r, plotH = cssH - m.t - m.b;
+    // 等比：半径 1 占绘图区较短边的 36%
+    const scale = Math.max(20, Math.min(plotW, plotH) * 0.36);
+    const halfX = plotW / 2 / scale, halfY = plotH / 2 / scale;
+    return { xmin: -halfX, xmax: halfX, ymin: -halfY, ymax: halfY };
+  }
+
+  fitTriangleView(data) {
+    const rect = this.canvas.getBoundingClientRect();
+    let cssW = rect.width || 800, cssH = rect.height || 500;
+    if (cssW < 10) cssW = 800;
+    if (cssH < 10) cssH = 500;
+    const m = this.margins(cssW, cssH);
+    const plotW = cssW - m.l - m.r, plotH = cssH - m.t - m.b;
+    const sols = data.tri && data.tri.solutions ? data.tri.solutions : [];
+    if (!sols.length) return { xmin: -1, xmax: 1, ymin: -1, ymax: 1 };
+    let xmin = Infinity, xmax = -Infinity, ymax = 0;
+    for (const t of sols) {
+      const cx = t.b * Math.cos(t.al * Math.PI / 180);
+      const cy = t.b * Math.sin(t.al * Math.PI / 180);
+      xmin = Math.min(xmin, 0, t.c, cx);
+      xmax = Math.max(xmax, 0, t.c, cx);
+      ymax = Math.max(ymax, cy);
+    }
+    const spanX = Math.max(1e-9, xmax - xmin);
+    const spanY = Math.max(1e-9, ymax);
+    const band = Math.min(96, plotH * 0.26);
+    const availH = Math.max(40, plotH - band);
+    // 像素 / 单位
+    const scale = Math.min(plotW * 0.60 / spanX, availH * 0.74 / spanY);
+    const cx = (xmin + xmax) / 2;
+    const cyContent = ymax / 2;
+    const worldCenterY = cyContent + (band / 2) / scale;
+    const halfX = plotW / 2 / scale;
+    const halfY = plotH / 2 / scale;
+    return {
+      xmin: cx - halfX, xmax: cx + halfX,
+      ymin: worldCenterY - halfY, ymax: worldCenterY + halfY
+    };
   }
 
   close() {
@@ -337,6 +471,15 @@ export class GraphController {
     ctx.fillRect(0, 0, cssW, cssH);
     const X = (x) => this.mapX(x, view, m, plotW);
     const Y = (y) => this.mapY(y, view, m, plotH);
+
+    if (data.kind === 'triangle') {
+      this.drawTriangleScene(ctx, cssW, cssH, view, m, plotW, plotH, X, Y);
+      return;
+    }
+    if (data.kind === 'angle') {
+      this.drawAngleScene(ctx, cssW, cssH, view, m, plotW, plotH, X, Y, data);
+      return;
+    }
 
     // 不等式解集阴影（最底层）
     if (data.kind === 'inequality' && Array.isArray(data.intervals) && data.intervals.length) {
@@ -585,6 +728,198 @@ export class GraphController {
     ctx.lineWidth = 1;
     ctx.strokeRect(m.l + 0.5, m.t + 0.5, plotW - 1, plotH - 1);
   }
+  drawTriangleScene(ctx, cssW, cssH, view, m, plotW, plotH, X, Y) {
+    const data = this.data;
+    const tri = data.tri || {};
+    const sols = tri.solutions || [];
+    if (!sols.length) return;
+    const PLOT_FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+    const haloText = (txt, x, y, color, font, align = 'center') => {
+      ctx.font = font;
+      ctx.textAlign = align;
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.strokeText(txt, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(txt, x, y);
+    };
+    const drawShape = (t, dashed, gray) => {
+      const a = [X(0), Y(0)];
+      const b = [X(t.c), Y(0)];
+      const cw = t.b * Math.cos(t.al * Math.PI / 180);
+      const ch = t.b * Math.sin(t.al * Math.PI / 180);
+      const c = [X(cw), Y(ch)];
+      // 解①填充
+      if (!dashed) {
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.closePath();
+        ctx.fillStyle = COL.triFill;
+        ctx.fill();
+      }
+      ctx.save();
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.strokeStyle = dashed ? COL.triGray : COL.triEdge;
+      ctx.lineWidth = dashed ? 2 : 2.6;
+      if (dashed) ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(c[0], c[1]); ctx.lineTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      if (!dashed) ctx.lineTo(c[0], c[1]);
+      ctx.stroke();
+      ctx.restore();
+      if (dashed) {
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.strokeStyle = COL.triGray; ctx.lineWidth = 2; ctx.setLineDash([8, 6]); ctx.stroke(); ctx.setLineDash([]);
+      }
+      const dot = (p, col, r = 4.2) => {
+        ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+        ctx.fillStyle = col; ctx.fill();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4; ctx.stroke();
+      };
+      dot(a, COL.triEdge); dot(b, dashed ? COL.triGray : COL.triEdge); dot(c, COL.triEdge);
+      if (!dashed) {
+        haloText('A', a[0] - 16, a[1] + 16, COL.triEdge, `bold 16px ${PLOT_FONT}`);
+        haloText('B', b[0] + 16, b[1] + 16, COL.triEdge, `bold 16px ${PLOT_FONT}`);
+        haloText('C', c[0], c[1] - 18, COL.triEdge, `bold 16px ${PLOT_FONT}`);
+      } else {
+        haloText('B₂', b[0] - 4, b[1] + 16, COL.triGray, `bold 13px ${PLOT_FONT}`);
+      }
+      if (dashed) return;
+      // 边标注
+      const gx = (a[0] + b[0] + c[0]) / 3, gy = (a[1] + b[1] + c[1]) / 3;
+      const edgeLabel = (p, q, txt) => {
+        const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+        let nx = mx - gx, ny = my - gy;
+        const nl = Math.hypot(nx, ny) || 1;
+        nx /= nl; ny /= nl;
+        haloText(txt, mx + nx * 24, my + ny * 24, COL.triEdge, `bold 14px ${PLOT_FONT}`);
+      };
+      edgeLabel(a, b, `c = ${fmtTrim(t.c, 4)}`);
+      edgeLabel(a, c, `b = ${fmtTrim(t.b, 4)}`);
+      edgeLabel(b, c, `a = ${fmtTrim(t.a, 4)}`);
+      // 角标注
+      const angInfo = [
+        { v: a, p: b, q: c, deg: t.al, nm: 'α' },
+        { v: b, p: c, q: a, deg: t.be, nm: 'β' },
+        { v: c, p: a, q: b, deg: t.ga, nm: 'γ' }
+      ];
+      for (const it of angInfo) {
+        const v1x = it.p[0] - it.v[0], v1y = it.p[1] - it.v[1];
+        const v2x = it.q[0] - it.v[0], v2y = it.q[1] - it.v[1];
+        const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
+        const u1x = v1x / l1, u1y = v1y / l1;
+        const u2x = v2x / l2, u2y = v2y / l2;
+        const minLeg = Math.min(l1, l2);
+        const isRight = Math.abs(it.deg - 90) < 0.6;
+        const bx = u1x + u2x, by = u1y + u2y;
+        const bl = Math.hypot(bx, by) || 1;
+        let dist;
+        if (isRight) {
+          const s = Math.max(8, Math.min(18, minLeg * 0.11));
+          const p1 = [it.v[0] + u1x * s, it.v[1] + u1y * s];
+          const p2 = [it.v[0] + u2x * s, it.v[1] + u2y * s];
+          const mid = [it.v[0] + (u1x + u2x) * s, it.v[1] + (u1y + u2y) * s];
+          ctx.strokeStyle = COL.arc; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(mid[0], mid[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+          dist = s * 2.7;
+        } else {
+          const r = Math.max(10, Math.min(28, minLeg * 0.22));
+          const a1 = Math.atan2(u1y, u1x), a2 = Math.atan2(u2y, u2x);
+          let d = a2 - a1;
+          while (d > Math.PI) d -= Math.PI * 2;
+          while (d < -Math.PI) d += Math.PI * 2;
+          ctx.strokeStyle = COL.arc; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(it.v[0], it.v[1], r, a1, a1 + d, d < 0);
+          ctx.stroke();
+          dist = r + 16;
+        }
+        const lx = it.v[0] + (bx / bl) * dist;
+        const ly = it.v[1] + (by / bl) * dist;
+        haloText(`${it.nm} = ${fmtTrim(it.deg, 2)}°`, lx, ly, COL.arc, `bold 13px ${PLOT_FONT}`);
+      }
+      // 面积
+      const ccx = (a[0] + b[0] + c[0]) / 3, ccy = (a[1] + b[1] + c[1]) / 3;
+      haloText(`S = ${fmtTrim(t.ar, 4)}`, ccx, ccy, COL.triEdge, `bold 14px ${PLOT_FONT}`);
+    };
+    if (sols.length === 2) drawShape(sols[1], true, true);
+    drawShape(sols[0], false, false);
+    // 顶部居中说明（2 或 3 行）
+    if (!tri.knownText) return;
+    const lines = [`三角形：已知 ${tri.knownText}（${tri.typeText || ''}）`];
+    if (sols.length === 2) {
+      const s1 = sols[0], s2 = sols[1];
+      lines.push(`实线 = 解①（c = ${fmtTrim(s1.c, 4)}，β = ${fmtTrim(s1.be, 2)}°，γ = ${fmtTrim(s1.ga, 2)}°）`);
+      lines.push(`虚线 = 解②（c = ${fmtTrim(s2.c, 4)}，β = ${fmtTrim(s2.be, 2)}°，γ = ${fmtTrim(s2.ga, 2)}°）`);
+    } else {
+      const t = sols[0];
+      lines.push(`a = ${fmtTrim(t.a, 4)}　b = ${fmtTrim(t.b, 4)}　c = ${fmtTrim(t.c, 4)}　α = ${fmtTrim(t.al, 2)}°　β = ${fmtTrim(t.be, 2)}°　γ = ${fmtTrim(t.ga, 2)}°　S = ${fmtTrim(t.ar, 4)}　P = ${fmtTrim(t.pr, 4)}`);
+    }
+    const cx = m.l + plotW / 2;
+    let ty = m.t + 18;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (let i = 0; i < lines.length; i++) {
+      ctx.font = i === 0 ? `bold 14px ${PLOT_FONT}` : `13px ${PLOT_FONT}`;
+      ctx.fillStyle = i === 0 ? COL.text : '#5a6672';
+      ctx.fillText(lines[i], cx, ty);
+      ty += i === 0 ? 24 : 21;
+    }
+  }
+
+  drawAngleScene(ctx, cssW, cssH, view, m, plotW, plotH, X, Y, data) {
+    const PLOT_FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+    const ox = X(0), oy = Y(0);
+    const rpx = Math.abs(X(1) - X(0));
+    // 坐标轴
+    ctx.strokeStyle = '#c9d9e6'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(m.l, oy); ctx.lineTo(m.l + plotW, oy);
+    ctx.moveTo(ox, m.t); ctx.lineTo(ox, m.t + plotH); ctx.stroke();
+    // 单位圆
+    ctx.strokeStyle = '#7c8fa6'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(ox, oy, rpx, 0, Math.PI * 2); ctx.stroke();
+    const th = data.angleRad;
+    const ex = ox + Math.cos(th) * rpx;
+    const ey = oy - Math.sin(th) * rpx;
+    // 终边
+    ctx.strokeStyle = COL.curve; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ex, ey); ctx.stroke();
+    // 角弧（橙色，按正负逆/顺时针）
+    const rArc = rpx * 0.34;
+    ctx.strokeStyle = COL.arc; ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    if (th >= 0) ctx.arc(ox, oy, rArc, 0, -th, true);
+    else ctx.arc(ox, oy, rArc, 0, -th, false);
+    ctx.stroke();
+    // 端点
+    ctx.beginPath(); ctx.arc(ex, ey, 5, 0, Math.PI * 2);
+    ctx.fillStyle = COL.root; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    // 原点与坐标标注
+    ctx.beginPath(); ctx.arc(ox, oy, 3, 0, Math.PI * 2); ctx.fillStyle = COL.axis; ctx.fill();
+    const deg = th * 180 / Math.PI;
+    const tx = ex + (Math.cos(th) >= 0 ? 12 : -12);
+    const ty = ey + (Math.sin(th) >= 0 ? -14 : 16);
+    const txt = `${fmtTrim(deg, 2)}°`;
+    ctx.font = `bold 14px ${PLOT_FONT}`;
+    ctx.textAlign = Math.cos(th) >= 0 ? 'left' : 'right';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.strokeText(txt, tx, ty);
+    ctx.fillStyle = COL.arc; ctx.fillText(txt, tx, ty);
+    ctx.font = `12px ${PLOT_FONT}`;
+    ctx.fillStyle = '#6b7885';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText('1', ox + rpx, oy + 6);
+    ctx.fillText('−1', ox - rpx, oy + 6);
+  }
+
+}
+
+function fmtTrim(x, dec = 4) {
+  if (!Number.isFinite(x)) return '0';
+  let s = (Math.abs(x) < 1e-12 ? 0 : x).toFixed(dec);
+  s = s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  if (s === '-0') s = '0';
+  return s;
 }
 
 function fmtTick(v, step) {

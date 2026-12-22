@@ -18,6 +18,10 @@ export const FUNCS = {
   log:  { cn: '常用对数', desc: '常用对数 log(x)，以 10 为底，x > 0' },
   log2: { cn: '以 2 为底的对数', desc: '以 2 为底的对数 log2(x)，x > 0' },
   sqrt: { cn: '算术平方根', desc: '算术平方根 sqrt(x)，x >= 0' },
+  cbrt: { cn: '立方根', desc: '立方根 cbrt(x)，支持负数' },
+  arccot: { cn: '反余切', desc: '反余切 arccot(x) = π/2 − arctan(x)，结果用弧度' },
+  arcsec: { cn: '反正割', desc: '反正割 arcsec(x) = arccos(1/x)，|x| >= 1' },
+  arccsc: { cn: '反余割', desc: '反余割 arccsc(x) = arcsin(1/x)，|x| >= 1' },
   abs:  { cn: '绝对值', desc: '绝对值 abs(x)' },
   exp:  { cn: '指数函数', desc: '指数函数 exp(x) = e^x' },
   floor:{ cn: '向下取整', desc: '向下取整 floor(x)' },
@@ -31,8 +35,25 @@ const CONSTS = {
   e:   { name: 'e',   cn: 'e',       desc: '自然常数（自然对数的底，欧拉数）', value: Math.E }
 };
 
+// 展开度分秒字面量：12°30′15″ / 12°30'15" / 12°30′ / 12° -> ((d)+(m)/60+(s)/3600)*pi/180
+export function expandDms(src) {
+  const UNI = /(\d+(?:\.\d+)?)\s*[\u00b0\u00ba]\s*(?:(\d+(?:\.\d+)?)\s*[\u2032'\u2019]\s*)?(?:(\d+(?:\.\d+)?)\s*[\u2033"\u201d]\s*)?/g;
+  return String(src).replace(UNI, (m, d, mm, ss) => {
+    const dd = parseFloat(d);
+    const mi = mm !== undefined ? parseFloat(mm) : 0;
+    const se = ss !== undefined ? parseFloat(ss) : 0;
+    if (!Number.isFinite(dd) || !Number.isFinite(mi) || !Number.isFinite(se)) return m;
+    if (mm === undefined && ss === undefined) return `((${d})*pi/180)`;
+    return `((${d})+(${mm || 0})/60+(${ss || 0})/3600)*pi/180`;
+  });
+}
+
+export function hasDmsLiteral(src) {
+  return /[\u00b0\u00ba\u2032\u2033]/.test(String(src)) || /\d\s*'\s*\d/.test(String(src));
+}
+
 export function normalizeInput(src) {
-  return String(src)
+  return expandDms(String(src)
     .replace(/\u00d7/g, '*')   // ×
     .replace(/\u00b7/g, '*')   // ·
     .replace(/\u2219/g, '*')   // ∙
@@ -51,7 +72,7 @@ export function normalizeInput(src) {
     .replace(/\uff0d/g, '-')
     .replace(/\uff0a/g, '*')
     .replace(/\uff0f/g, '/')
-    .replace(/\u03c0/g, 'pi');  // π
+    .replace(/\u03c0/g, 'pi'))  // π
 }
 
 // 关系符号显示字符：>= <= 用数学符号 ≥ ≤
@@ -91,6 +112,11 @@ export function tokenize(src) {
     }
     if (c === '\u221a') { // √
       out.push({ type: 'ident', value: 'sqrt', sqrtSign: true });
+      i++;
+      continue;
+    }
+    if (c === '\u221b') { // ∛
+      out.push({ type: 'ident', value: 'cbrt', cbrtSign: true });
       i++;
       continue;
     }
@@ -205,12 +231,20 @@ class Parser {
       return node;
     }
     if (t.type === 'ident') {
-      const name = t.value;
+      let name = t.value;
+      if (name === 'arcsin') name = 'asin';
+      else if (name === 'arccos') name = 'acos';
+      else if (name === 'arctan') name = 'atan';
       if (name === 'sqrt' && t.sqrtSign) {
         this.next();
         // √ 后面可跟括号表达式或单个幂因子
         let arg = this.parseUnary();
         return { t: 'fn', name: 'sqrt', a: arg };
+      }
+      if (name === 'cbrt' && t.cbrtSign) {
+        this.next();
+        let arg = this.parseUnary();
+        return { t: 'fn', name: 'cbrt', a: arg };
       }
       if (Object.prototype.hasOwnProperty.call(FUNCS, name)) {
         this.next();
@@ -331,6 +365,14 @@ export function evalReal(node, env = {}) {
           if (x < -1 - 1e-12 || x > 1 + 1e-12) throw new Error('acos 的定义域为 [-1, 1]');
           return Math.acos(Math.max(-1, Math.min(1, x)));
         case 'atan': return Math.atan(x);
+        case 'arccot': return Math.PI / 2 - Math.atan(x);
+        case 'arcsec':
+          if (Math.abs(x) < 1 - 1e-12) throw new Error('arcsec 的参数绝对值必须 ≥ 1');
+          return Math.acos(Math.max(-1, Math.min(1, 1 / x)));
+        case 'arccsc':
+          if (Math.abs(x) < 1 - 1e-12) throw new Error('arccsc 的参数绝对值必须 ≥ 1');
+          return Math.asin(Math.max(-1, Math.min(1, 1 / x)));
+        case 'cbrt': return Math.cbrt(x);
         case 'sinh': return Math.sinh(x);
         case 'cosh': return Math.cosh(x);
         case 'tanh': return Math.tanh(x);

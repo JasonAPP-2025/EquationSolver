@@ -4,6 +4,7 @@ import { renderPreview, renderKeyIcon } from './preview.js';
 import { GraphController } from './graph.js';
 import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js';
 import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js';
+import { parseTriInput, triSolveRequest } from './triangle.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,7 +22,11 @@ const state = {
   longPressFired: false,
   suppressClickUntil: 0,
   lastResultLabel: '',
-  lastPointerType: ''
+  lastPointerType: '',
+  triHidden: false,
+  triHiddenRaw: '',
+  triSol: 1,
+  triData: null
 };
 
 let graphCtl = null;
@@ -38,6 +43,7 @@ function init() {
   bindExamples();
   bindResultButtons();
   initGraph();
+  bindTriLive();
   updatePreview();
   registerSW();
   observeResize();
@@ -55,7 +61,10 @@ function buildTabs() {
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
       hideTip();
+      if (idx !== 5) { state.triHidden = true; state.triHiddenRaw = $('formula').value.trim(); }
+      else { state.triHidden = false; state.triHiddenRaw = ''; }
       renderKeypad();
+      refreshTriLive();
     });
   });
 }
@@ -287,8 +296,13 @@ function updatePreview() {
   state.previewRaf = requestAnimationFrame(() => {
     state.previewRaf = 0;
     const cv = $('previewCanvas');
-    if (!cv) return;
-    renderPreview(cv, $('formula').value);
+    const rawNow = $('formula').value.trim();
+    const triParsed = parseTriInput(rawNow);
+    if (cv) {
+      if (triParsed) drawTriPreviewText(cv, rawNow, triParsed);
+      else renderPreview(cv, rawNow);
+    }
+    refreshTriLive();
   });
 }
 
@@ -354,6 +368,7 @@ function runSolve() {
   } else {
     card.classList.add('is-ok');
     if (res.kind === 'calc') stateTxt = '计算完成';
+    else if (res.kind === 'triangle') stateTxt = '三角形的解';
     else if (res.kind === 'inequality') stateTxt = '解集';
     else if (res.kind === 'identity') stateTxt = '恒等式';
     else if (res.kind === 'no_solution' || res.kind === 'system_none') stateTxt = '无解';
@@ -365,12 +380,15 @@ function runSolve() {
   stateEl.textContent = stateTxt;
   const btnGraph = $('btnGraph');
   btnGraph.disabled = false;
-  if (typeof res.graph === 'object' && res.graph && typeof res.graph.evalY === 'function') {
-    btnGraph.classList.add('has-graph');
-    btnGraph.textContent = '图表显示';
-  } else {
-    btnGraph.classList.remove('has-graph');
-    btnGraph.textContent = '图表显示';
+  const canGraph = !!(res.graph && (typeof res.graph.evalY === 'function' || res.graph.kind === 'triangle' || res.graph.kind === 'angle' || res.graph.kind === 'inequality'));
+  if (canGraph) btnGraph.classList.add('has-graph');
+  else btnGraph.classList.remove('has-graph');
+  btnGraph.textContent = '图表显示';
+  if (res.kind === 'triangle' || res.kind === 'triangle_error') {
+    state.triHidden = false;
+    state.triHiddenRaw = '';
+    state.triSol = 1;
+    refreshTriLive();
   }
   // 移动端把结果滚入视野
   if (window.matchMedia('(max-width: 1040px)').matches) {
@@ -388,7 +406,7 @@ function bindResultButtons() {
     const res = state.result;
     if (!res) { showToast('请先输入方程并求解'); return; }
     const g = res.graph;
-    if (g && typeof g.evalY === 'function') {
+    if (g && (typeof g.evalY === 'function' || g.kind === 'triangle' || g.kind === 'angle' || g.kind === 'inequality')) {
       graphCtl.open(g);
     } else {
       let reason = '当前内容暂不支持函数图像：仅支持单变量方程、可代入常数的方程、单变量不等式与算术表达式。';
@@ -450,9 +468,13 @@ function initGraph() {
     modal,
     canvas: $('graphCanvas'),
     statusEl: $('graphStatus'),
-    infoEl: $('graphInfo')
+    infoEl: $('graphInfo'),
+    unitBtn: $('graphUnit'),
+    gridBtn: $('graphGrid'),
+    rootsBtn: $('graphRoots')
   });
   $('graphClose').addEventListener('click', () => graphCtl.close());
+  $('graphUnit').addEventListener('click', () => graphCtl.toggleCircle());
   modal.addEventListener('click', (e) => { if (e.target === modal) graphCtl.close(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && graphCtl && graphCtl.isOpen()) graphCtl.close();
@@ -488,7 +510,313 @@ window.__eqApp = {
   insertToken,
   runSolve,
   getResult: () => state.result,
+  getTri: () => state.triData,
+  setTab: (idx) => {
+    document.querySelectorAll('.tab').forEach(b => {
+      const on = Number(b.dataset.tab) === idx;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    state.activeTab = idx;
+    renderKeypad();
+    refreshTriLive();
+  },
   setFormula: (f, v = 'x') => { $('formula').value = f; $('vars').value = v; updatePreview(); },
   updatePreview,
   buildKeyDefs
 };
+
+// ---------------- 三角形实时图（覆盖小键盘区） ----------------
+function bindTriLive() {
+  $('triCanvasWrap').addEventListener('click', () => {
+    if (!state.triData) return;
+    state.triHidden = true;
+    state.triHiddenRaw = $('formula').value.trim();
+    refreshTriLive();
+  });
+  document.querySelectorAll('#triSolTabs .tri-sol-tab').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.triSol = Number(btn.dataset.sol) === 2 ? 2 : 1;
+      refreshTriLive();
+    });
+  });
+}
+
+function hideTriPanel() {
+  const box = $('triLive');
+  if (!box) return;
+  box.classList.add('hidden');
+  $('keypadGrid').classList.remove('hidden');
+  document.querySelector('.actions-row').classList.remove('hidden');
+  const wrap = document.querySelector('.keypad-box');
+  if (wrap) wrap.classList.remove('tri-mode');
+}
+
+function refreshTriLive() {
+  const box = $('triLive');
+  if (!box) return;
+  const raw = $('formula').value.trim();
+  const parsed = parseTriInput(raw);
+  if (parsed && state.triHidden && state.triHiddenRaw !== raw) {
+    state.triHidden = false;
+    state.triHiddenRaw = '';
+  }
+  if (!parsed || state.triHidden) {
+    state.triData = null;
+    hideTriPanel();
+    return;
+  }
+  const res = triSolveRequest(raw, parsed);
+  state.triData = res;
+  if (res.ok && res.solutions.length >= 2) state.triSol = Math.min(2, Math.max(1, state.triSol));
+  else state.triSol = 1;
+  fillTriPanel(res, parsed);
+  $('keypadGrid').classList.add('hidden');
+  document.querySelector('.actions-row').classList.add('hidden');
+  box.classList.remove('hidden');
+  requestAnimationFrame(drawTriLiveCanvas);
+}
+
+function fillTriPanel(res, parsed) {
+  const tri = res.meta && res.meta.tri ? res.meta.tri : { mask: parsed.mask, vals: parsed.vals };
+  const mask = tri.mask || 0;
+  const vals = tri.vals || {};
+  const sols = res.solutions || [];
+  const useSol = sols.length ? sols[Math.min(state.triSol, sols.length) - 1] : null;
+  const d = useSol || {};
+  const fmt = (v, dec = 4) => {
+    if (v === undefined || v === null || !Number.isFinite(v)) return '—';
+    let s = (Math.abs(v) < 1e-12 ? 0 : v).toFixed(dec);
+    s = s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+    return s;
+  };
+  const rows = [
+    ['边长(a)', useSol ? fmt(d.a) : '—', !!(mask & 1)],
+    ['边长(b)', useSol ? fmt(d.b) : '—', !!(mask & 2)],
+    ['边长(c)', useSol ? fmt(d.c) : '—', !!(mask & 4)],
+    ['角度(α)', useSol ? fmt(d.al, 2) + '°' : '—', !!(mask & 8)],
+    ['角度(β)', useSol ? fmt(d.be, 2) + '°' : '—', !!(mask & 16)],
+    ['角度(γ)', useSol ? fmt(d.ga, 2) + '°' : '—', !!(mask & 32)],
+    ['面积(S)', useSol ? fmt(d.ar, 2) : '—', false],
+    ['周长(P)', useSol ? fmt(d.pr, 2) : '—', false],
+    ['外接圆(R)', useSol ? fmt(d.Rc, 2) : '—', false],
+    ['内切圆(r)', useSol ? fmt(d.ri, 2) : '—', false]
+  ];
+  const host = $('triFields');
+  host.innerHTML = '';
+  for (const [label, val, known] of rows) {
+    const div = document.createElement('div');
+    div.className = 'tri-field';
+    const lb = document.createElement('span');
+    lb.className = 'tf-label';
+    lb.textContent = label;
+    const bx = document.createElement('span');
+    bx.className = 'tf-box ' + (known ? 'known' : 'calc');
+    bx.textContent = val;
+    div.appendChild(lb); div.appendChild(bx);
+    host.appendChild(div);
+  }
+  const tabs = $('triSolTabs');
+  if (sols.length === 2) {
+    tabs.classList.remove('hidden');
+    tabs.querySelectorAll('.tri-sol-tab').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.sol) === state.triSol);
+    });
+  } else {
+    tabs.classList.add('hidden');
+  }
+}
+
+function drawTriLiveCanvas() {
+  const cv = $('triCanvas');
+  if (!cv || !state.triData) return;
+  const res = state.triData;
+  const rect = cv.getBoundingClientRect();
+  const cssW = Math.max(200, Math.round(rect.width || 420));
+  const cssH = Math.max(200, Math.round(rect.height || 380));
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+    cv.width = Math.round(cssW * dpr);
+    cv.height = Math.round(cssH * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  const FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+  if (!res.ok || !res.solutions || !res.solutions.length) {
+    ctx.fillStyle = '#b4532a';
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const msg = (res.summary || '无法求解').replace(/^无法求解：/, '');
+    const parts = [];
+    let line = '';
+    for (const ch of msg) {
+      line += ch;
+      if (line.length >= 18) { parts.push(line); line = ''; }
+    }
+    if (line) parts.push(line);
+    parts.forEach((ln, i) => ctx.fillText(ln, cssW / 2, cssH / 2 + (i - (parts.length - 1) / 2) * 24));
+    return;
+  }
+  const sols = res.solutions;
+  const two = sols.length === 2;
+  const top = two ? 34 : 14;
+  const padX = 44, padB = 40;
+  let xmin = Infinity, xmax = -Infinity, ymax = 0;
+  for (const t of sols) {
+    const cx = t.b * Math.cos(t.al * Math.PI / 180);
+    const cy = t.b * Math.sin(t.al * Math.PI / 180);
+    xmin = Math.min(xmin, 0, t.c, cx);
+    xmax = Math.max(xmax, 0, t.c, cx);
+    ymax = Math.max(ymax, cy);
+  }
+  const spanX = Math.max(1e-9, xmax - xmin), spanY = Math.max(1e-9, ymax);
+  const availW = cssW - padX * 2;
+  const availH = cssH - top - padB;
+  const sc = Math.min(availW / spanX, availH / spanY) * 0.94;
+  const ox = padX + (availW - spanX * sc) / 2 - xmin * sc;
+  const oy = top + padB + (availH - spanY * sc) / 2 + ymax * sc;
+  const X = (x) => ox + x * sc;
+  const Y = (y) => oy - y * sc;
+  const halo = (txt, x, y, color, font, align = 'center') => {
+    ctx.font = font; ctx.textAlign = align; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3.2; ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.strokeText(txt, x, y);
+    ctx.fillStyle = color; ctx.fillText(txt, x, y);
+  };
+  const drawShape = (t, dashed) => {
+    const a = [X(0), Y(0)], b = [X(t.c), Y(0)];
+    const c = [X(t.b * Math.cos(t.al * Math.PI / 180)), Y(t.b * Math.sin(t.al * Math.PI / 180))];
+    if (!dashed) {
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.closePath();
+      ctx.fillStyle = '#e8f7fb'; ctx.fill();
+    }
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = dashed ? '#9aa7b1' : '#1f4f8f';
+    ctx.lineWidth = dashed ? 2 : 2.6;
+    if (dashed) ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(c[0], c[1]); ctx.lineTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+    if (!dashed) ctx.lineTo(c[0], c[1]);
+    ctx.stroke();
+    ctx.restore();
+    if (dashed) {
+      ctx.strokeStyle = '#9aa7b1'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const dot = (p, col) => {
+      ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, Math.PI * 2);
+      ctx.fillStyle = col; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4; ctx.stroke();
+    };
+    dot(a, '#1f4f8f'); dot(b, dashed ? '#9aa7b1' : '#1f4f8f'); dot(c, '#1f4f8f');
+    if (dashed) { halo('B₂', b[0] - 4, b[1] + 15, '#8a97a3', `bold 12px ${FONT}`); return; }
+    halo('A', a[0] - 14, a[1] + 15, '#1f4f8f', `bold 15px ${FONT}`);
+    halo('B', b[0] + 14, b[1] + 15, '#1f4f8f', `bold 15px ${FONT}`);
+    halo('C', c[0], c[1] - 16, '#1f4f8f', `bold 15px ${FONT}`);
+    const gx = (a[0] + b[0] + c[0]) / 3, gy = (a[1] + b[1] + c[1]) / 3;
+    const edgeLabel = (p, q, txt) => {
+      const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+      let nx = mx - gx, ny = my - gy;
+      const nl = Math.hypot(nx, ny) || 1;
+      nx /= nl; ny /= nl;
+      halo(txt, mx + nx * 20, my + ny * 20, '#1f4f8f', `bold 13px ${FONT}`);
+    };
+    edgeLabel(a, b, `c = ${fmtNumLocal(t.c, 4)}`);
+    edgeLabel(a, c, `b = ${fmtNumLocal(t.b, 4)}`);
+    edgeLabel(b, c, `a = ${fmtNumLocal(t.a, 4)}`);
+    const angInfo = [
+      { v: a, p: b, q: c, deg: t.al, nm: 'α' },
+      { v: b, p: c, q: a, deg: t.be, nm: 'β' },
+      { v: c, p: a, q: b, deg: t.ga, nm: 'γ' }
+    ];
+    for (const it of angInfo) {
+      const v1x = it.p[0] - it.v[0], v1y = it.p[1] - it.v[1];
+      const v2x = it.q[0] - it.v[0], v2y = it.q[1] - it.v[1];
+      const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
+      const u1x = v1x / l1, u1y = v1y / l1, u2x = v2x / l2, u2y = v2y / l2;
+      const minLeg = Math.min(l1, l2);
+      const bxv = u1x + u2x, byv = u1y + u2y, bl = Math.hypot(bxv, byv) || 1;
+      let dist;
+      if (Math.abs(it.deg - 90) < 0.6) {
+        const sq = Math.max(7, Math.min(16, minLeg * 0.11));
+        const p1 = [it.v[0] + u1x * sq, it.v[1] + u1y * sq];
+        const p2 = [it.v[0] + u2x * sq, it.v[1] + u2y * sq];
+        const mid = [it.v[0] + (u1x + u2x) * sq, it.v[1] + (u1y + u2y) * sq];
+        ctx.strokeStyle = '#eb6325'; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(mid[0], mid[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+        dist = sq * 2.7;
+      } else {
+        const r = Math.max(9, Math.min(26, minLeg * 0.22));
+        const a1 = Math.atan2(u1y, u1x), a2 = Math.atan2(u2y, u2x);
+        let d = a2 - a1;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        ctx.strokeStyle = '#eb6325'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.arc(it.v[0], it.v[1], r, a1, a1 + d, d < 0); ctx.stroke();
+        dist = r + 15;
+      }
+      halo(`${it.nm} = ${fmtNumLocal(it.deg, 2)}°`, it.v[0] + (bxv / bl) * dist, it.v[1] + (byv / bl) * dist, '#eb6325', `bold 12.5px ${FONT}`);
+    }
+    halo(`S = ${fmtNumLocal(t.ar, 4)}`, gx, gy, '#1f4f8f', `bold 13px ${FONT}`);
+  };
+  if (two) {
+    ctx.fillStyle = '#1f4f8f'; ctx.font = `bold 12.5px ${FONT}`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText('两解（SSA）：实线 = 解①，灰虚线 = 解②', 10, 6);
+    drawShape(sols[1], true);
+  }
+  drawShape(sols[0], false);
+}
+
+function fmtNumLocal(x, dec = 4) {
+  if (!Number.isFinite(x)) return '0';
+  let s = (Math.abs(x) < 1e-12 ? 0 : x).toFixed(dec);
+  s = s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return s === '-0' ? '0' : s;
+}
+function drawTriPreviewText(cv, raw, parsed) {
+  const rect = cv.getBoundingClientRect();
+  let cssW = Math.round(rect.width || cv.clientWidth || 300);
+  let cssH = Math.round(rect.height || cv.clientHeight || 70);
+  if (cssW < 1) cssW = 300;
+  if (cssH < 1) cssH = 70;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  const res = triSolveRequest(raw, parsed);
+  let text;
+  let color = '#5a4a3a';
+  if (res.ok) {
+    const first = (res.steps || '').split('\n')[0].replace('【已知】', '');
+    text = '△ ' + first;
+  } else {
+    text = '△ ' + (res.summary || '无法求解').replace(/^无法求解：/, '无法求解：');
+    color = '#b4532a';
+  }
+  let fs = 15;
+  ctx.font = `600 ${fs}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+  while (fs > 10 && ctx.measureText(text).width > cssW - 24) {
+    fs -= 1;
+    ctx.font = `600 ${fs}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+  }
+  let tw = ctx.measureText(text).width;
+  if (tw > cssW - 16) {
+    // 仍超宽则截断并加省略号
+    while (text.length > 4 && tw > cssW - 20) {
+      text = text.slice(0, -2) + '…';
+      tw = ctx.measureText(text).width;
+    }
+  }
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cssW / 2, cssH / 2);
+}

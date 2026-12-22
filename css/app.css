@@ -233,7 +233,8 @@ button { cursor: pointer; }
 .keypad-box { margin-top: 14px; }
 .tabs {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
   padding: 4px;
   background: #f1e6da;
   border-radius: 13px;
@@ -245,8 +246,10 @@ button { cursor: pointer; }
   border-radius: 10px;
   background: transparent;
   color: #6c6055;
-  font-size: 14px;
+  font-size: 13.5px;
+  padding: 0 4px;
   font-weight: 650;
+  white-space: nowrap;
   transition: background .15s, color .15s, box-shadow .15s;
   touch-action: manipulation;
 }
@@ -592,4 +595,88 @@ button { cursor: pointer; }
   .text-columns { flex: 1; min-height: 0; }
   .text-card { min-height: 0; }
   .text-body { height: auto; flex: 1; min-height: 160px; }
+}
+
+/* ---------- 三角形实时图（覆盖小键盘区） ---------- */
+.tri-live {
+  margin-top: 10px;
+  border: 1.5px solid #f0b48c;
+  border-radius: 14px;
+  background: #fffefb;
+  display: flex;
+  overflow: hidden;
+  min-height: 420px;
+}
+.tri-panel {
+  flex: 0 0 44%;
+  max-width: 360px;
+  min-width: 250px;
+  padding: 10px 10px 8px 12px;
+  border-right: 1px solid #f0e6da;
+  display: flex;
+  flex-direction: column;
+}
+.tri-sol-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.tri-sol-tab {
+  flex: 1;
+  min-height: 32px;
+  border: 1px solid #e2cdb8;
+  border-radius: 999px;
+  background: #fbf6ef;
+  color: #5b4a3a;
+  font-size: 12.5px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+.tri-sol-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tri-fields {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  align-content: space-between;
+}
+.tri-field { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: #4a4036; min-width: 0; }
+.tri-field .tf-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tri-field .tf-box {
+  height: 26px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: #ececec;
+  border: 1.5px solid #c9cfd4;
+  color: #444;
+  white-space: nowrap;
+}
+.tri-field .tf-box.known { background: #fff6c8; border-color: #e3c36a; color: #3a2f10; }
+.tri-field .tf-box.calc { background: #ececec; border-color: #c9cfd4; color: #444; }
+.tri-hint-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #eadfd0;
+  font-size: 11px;
+}
+.tri-hint-graph { color: var(--accent-deep); font-weight: 700; }
+.tri-hint-switch { color: var(--teal); }
+.tri-canvas-wrap { flex: 1; min-width: 0; padding: 6px 8px 8px; }
+#triCanvas { width: 100%; height: 100%; min-height: 390px; display: block; }
+@media (max-width: 760px) {
+  .tab { font-size: 11.5px; }
+  .tri-live { flex-direction: column; min-height: 0; }
+  .tri-panel { flex: none; max-width: none; width: 100%; border-right: 0; border-bottom: 1px solid #f0e6da; }
+  .tri-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #triCanvas { height: 300px; min-height: 260px; }
+}
+@media (min-width: 1041px) and (orientation: landscape) {
+  .tri-live { flex-direction: column; min-height: 0; }
+  .tri-panel { flex: none; width: 100%; max-width: none; border-right: 0; border-bottom: 1px solid #f0e6da; }
+  .tri-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #triCanvas { height: 330px; min-height: 300px; }
 }

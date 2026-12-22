@@ -1,11 +1,12 @@
 // 离线缓存 Service Worker
-const CACHE = 'equation-solver-v3';
+const CACHE = 'equation-solver-v4';
 const ASSETS = [
   './',
   './index.html',
   './css/app.css',
   './js/expr.js',
   './js/solve.js',
+  './js/triangle.js',
   './js/preview.js',
   './js/graph.js',
   './js/app.js',

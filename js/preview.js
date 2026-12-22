@@ -123,11 +123,16 @@ class Layout {
       }
     };
   }
-  sqrt(arg) {
+  sqrt(arg, index = 2) {
     const radW = BASE_SIZE * 0.52;
     const topGap = BASE_SIZE * 0.12;
     const tail = BASE_SIZE * 0.10;
-    const w = radW + arg.w + tail;
+    const idxTxt = index === 2 ? '' : String(index);
+    const idxSize = BASE_SIZE * 0.42;
+    const idxW = idxTxt ? this.measure(idxTxt, idxSize, false) : 0;
+    const idxPad = idxTxt ? BASE_SIZE * 0.06 : 0;
+    const leftPad = idxTxt ? idxW + idxPad : 0;
+    const w = leftPad + radW + arg.w + tail;
     const asc = arg.asc + topGap;
     const desc = arg.desc + BASE_SIZE * 0.04;
     this.stats.radicals++;
@@ -140,14 +145,22 @@ class Layout {
         ctx.lineWidth = Math.max(1.4, BASE_SIZE * 0.065);
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
+        const bx = x + leftPad;
         ctx.beginPath();
-        ctx.moveTo(x + radW * 0.04, y - BASE_SIZE * 0.30);
-        ctx.lineTo(x + radW * 0.22, y - BASE_SIZE * 0.36);
-        ctx.lineTo(x + radW * 0.48, bottomY);
-        ctx.lineTo(x + radW * 0.96, topY);
-        ctx.lineTo(x + w - tail * 0.2, topY);
+        ctx.moveTo(bx + radW * 0.04, y - BASE_SIZE * 0.30);
+        ctx.lineTo(bx + radW * 0.22, y - BASE_SIZE * 0.36);
+        ctx.lineTo(bx + radW * 0.48, bottomY);
+        ctx.lineTo(bx + radW * 0.96, topY);
+        ctx.lineTo(bx + w - leftPad - tail * 0.2, topY);
         ctx.stroke();
-        arg.draw(ctx, x + radW, y, color);
+        if (idxTxt) {
+          ctx.fillStyle = color;
+          ctx.font = `${idxSize}px ${FONT_FAMILY}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillText(idxTxt, x + idxW * 0.5, topY + idxSize * 0.22);
+        }
+        arg.draw(ctx, bx + radW, y, color);
       }
     };
   }
@@ -220,6 +233,9 @@ function layoutAst(node, L, parentPrec = 0, ctxInfo = {}) {
       if (fname === 'sqrt') {
         return L.sqrt(arg);
       }
+      if (fname === 'cbrt') {
+        return L.sqrt(arg, 3);
+      }
       if (fname === 'abs') {
         const bar = L.text('|', size, false);
         return L.row([bar, arg, bar]);
@@ -259,6 +275,18 @@ function layoutAst(node, L, parentPrec = 0, ctxInfo = {}) {
         return prec < parentPrec ? L.parens(res) : res;
       }
       if (op === '^') {
+        // 整数次根：a^(1/n)（n≥2 整数）显示为 n 次根号；a^(1/3) 显示为立方根
+        let rootN = 0;
+        if (node.b && node.b.t === 'bin' && node.b.op === '/' && node.b.a && node.b.a.t === 'num' && Math.abs(node.b.a.v - 1) < 1e-12 && node.b.b && node.b.b.t === 'num') {
+          const nv = node.b.b.v;
+          if (Number.isInteger(nv) && nv >= 2 && nv <= 12) rootN = nv;
+        }
+        if (rootN >= 2) {
+          let base = layoutAst(node.a, L, 4, { size });
+          if (node.a.t === 'bin' || node.a.t === 'un') base = L.parens(base);
+          const res = L.sqrt(base, rootN);
+          return prec < parentPrec ? L.parens(res) : res;
+        }
         let base = layoutAst(node.a, L, 4, { size });
         if (node.a.t === 'bin' || (node.a.t === 'un')) base = L.parens(base);
         const expSize = size * 0.66;

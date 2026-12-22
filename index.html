@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="方程求解">
   <meta name="theme-color" content="#f5eee6">
-  <meta name="description" content="仿 numberempire 的分步方程求解器：支持单变量方程、方程组、参数方程、表达式计算、2D 公式预览与函数图像。离线可用，可添加到 iPad 主屏幕。">
+  <meta name="description" content="仿 numberempire 的分步方程求解器：支持方程、不等式、反三角函数与角度换算、立方根、三角形计算、2D 公式预览与函数图像。离线可用，可添加到 iPad 主屏幕。">
   <title>方程求解 - 分步求解器</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
@@ -22,8 +22,8 @@
       <div class="brand">
         <img class="brand-icon" src="icons/icon-192.png" alt="" width="46" height="46">
         <div class="brand-text">
-          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.3 · 2026-12-22</span></h1>
-          <p>输入方程或算式，查看 2D 预览、解题步骤、代入验算与函数图像</p>
+          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.4 · 2026-12-22</span></h1>
+          <p>输入方程、不等式、表达式或三角形已知量，查看 2D 预览、解题步骤、验算与图像</p>
         </div>
       </div>
       <div class="header-badges" aria-hidden="true">
@@ -65,6 +65,8 @@
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="1">三角函数</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="2">f(x)</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="3">符号</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="4">反三角函数</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="5">三角形计算</button>
           </div>
           <div id="keypadGrid" class="keypad-grid" role="group" aria-label="小键盘"></div>
           <div class="actions-row" role="group" aria-label="光标与编辑">
@@ -72,6 +74,23 @@
             <button type="button" class="key key-action" data-action="right" aria-label="光标右移">右移 →</button>
             <button type="button" class="key key-action" data-action="back" aria-label="退格">退格</button>
             <button type="button" class="key key-clear" data-action="clear" aria-label="清除公式">清除公式</button>
+          </div>
+          <!-- 三角形实时图：输入符合三角形写法时覆盖小键盘区 -->
+          <div id="triLive" class="tri-live hidden" aria-label="三角形实时图">
+            <div class="tri-panel">
+              <div id="triSolTabs" class="tri-sol-tabs hidden">
+                <button type="button" class="tri-sol-tab active" data-sol="1">解①（实线）</button>
+                <button type="button" class="tri-sol-tab" data-sol="2">解②（虚线）</button>
+              </div>
+              <div id="triFields" class="tri-fields"></div>
+              <div class="tri-hint-row">
+                <span class="tri-hint-graph">点「图表显示」看清晰大图</span>
+                <span class="tri-hint-switch">点击图形切回小键盘</span>
+              </div>
+            </div>
+            <div class="tri-canvas-wrap" id="triCanvasWrap">
+              <canvas id="triCanvas" aria-label="三角形实时图"></canvas>
+            </div>
           </div>
         </div>
 
@@ -87,6 +106,10 @@
             <button type="button" class="chip" data-formula="a*x^2=2*x^2+4" data-vars="x">含参方程</button>
             <button type="button" class="chip" data-formula="7-2x&gt;-3" data-vars="x">不等式</button>
             <button type="button" class="chip" data-formula="x^2-5x+6≥0" data-vars="x">二次不等式</button>
+            <button type="button" class="chip" data-formula="arccot(1/√3)" data-vars="x">反三角</button>
+            <button type="button" class="chip" data-formula="72^(1/3)" data-vars="x">立方根</button>
+            <button type="button" class="chip" data-formula="b=12 c=15 y=90" data-vars="x">三角形</button>
+            <button type="button" class="chip" data-formula="a=10 b=12 α=30" data-vars="x">三角形两解</button>
           </div>
         </div>
       </section>
@@ -151,6 +174,7 @@
           <button type="button" class="btn btn-soft" id="graphReset">复位</button>
           <button type="button" class="btn btn-soft" id="graphGrid" aria-pressed="true">网格</button>
           <button type="button" class="btn btn-soft" id="graphRoots" aria-pressed="true">根标记</button>
+          <button type="button" class="btn btn-soft" id="graphUnit" hidden>单位圆：关</button>
           <button type="button" class="btn btn-close" id="graphClose" aria-label="关闭图像窗口">关闭</button>
         </div>
       </div>
