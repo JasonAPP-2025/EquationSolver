@@ -43,11 +43,22 @@ export function normalizeInput(src) {
     .replace(/\uff0c/g, ',')
     .replace(/\uff1b/g, ';')
     .replace(/\uff1d/g, '=')
+    .replace(/\uff1e/g, '>')   // ＞
+    .replace(/\uff1c/g, '<')   // ＜
+    .replace(/[\u2265\u2267]/g, '>=')  // ≥ ≧
+    .replace(/[\u2264\u2266]/g, '<=')  // ≤ ≦
     .replace(/\uff0b/g, '+')
     .replace(/\uff0d/g, '-')
     .replace(/\uff0a/g, '*')
     .replace(/\uff0f/g, '/')
     .replace(/\u03c0/g, 'pi');  // π
+}
+
+// 关系符号显示字符：>= <= 用数学符号 ≥ ≤
+export function relDisplay(rel) {
+  if (rel === '>=') return '≥';
+  if (rel === '<=') return '≤';
+  return rel || '=';
 }
 
 export function tokenize(src) {

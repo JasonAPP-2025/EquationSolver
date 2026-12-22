@@ -9,7 +9,8 @@ const COL = {
   curve: '#2f73c9',
   root: '#e23c3c',
   text: '#37414b',
-  frame: '#dfe6ec'
+  frame: '#dfe6ec',
+  shade: 'rgba(110, 185, 130, 0.20)'
 };
 
 export function niceStep(range, target = 8) {
@@ -29,7 +30,15 @@ export function computeDefaultView(graphData) {
   const evalY = graphData.evalY;
   const roots = (graphData.roots || []).filter(v => Number.isFinite(v));
   let xmin, xmax;
-  if (roots.length) {
+  const ineqBp = graphData.kind === 'inequality' && Array.isArray(graphData.breakpoints)
+    ? graphData.breakpoints.map(b => b.x).filter(v => Number.isFinite(v))
+    : [];
+  if (ineqBp.length) {
+    const lo = Math.min(...ineqBp), hi = Math.max(...ineqBp);
+    const span = hi - lo;
+    const pad = Math.max(2, span * 0.2);
+    xmin = lo - pad; xmax = hi + pad;
+  } else if (roots.length) {
     let lo = Math.min(...roots), hi = Math.max(...roots);
     const span = hi - lo;
     if (span < 1e-9) {
@@ -209,8 +218,16 @@ export class GraphController {
     this.modal.setAttribute('aria-hidden', 'false');
     document.body.classList.add('modal-open');
     if (this.infoEl) {
-      const bits = [`y = ${data.kind === 'calc' ? data.formula : '左式 − 右式'}`];
-      if (data.roots && data.roots.length) bits.push(`实根 ${data.roots.length} 个（红点）`);
+      const bits = [];
+      if (data.kind === 'inequality') {
+        bits.push('y = 左式 − 右式');
+        if (Array.isArray(data.intervals)) bits.push(`阴影为解集区间（${data.intervals.length} 段）`);
+        if (Array.isArray(data.breakpoints) && data.breakpoints.length) bits.push(`临界点 / 断点 ${data.breakpoints.length} 个（红点 / 空心圆）`);
+        if (data.formula) bits.push(`不等式：${data.formula}`);
+      } else {
+        bits.push(`y = ${data.kind === 'calc' ? data.formula : '左式 − 右式'}`);
+        if (data.roots && data.roots.length) bits.push(`实根 ${data.roots.length} 个（红点）`);
+      }
       if (data.note) bits.push(data.note);
       this.infoEl.textContent = bits.join(' · ');
     }
@@ -320,6 +337,26 @@ export class GraphController {
     ctx.fillRect(0, 0, cssW, cssH);
     const X = (x) => this.mapX(x, view, m, plotW);
     const Y = (y) => this.mapY(y, view, m, plotH);
+
+    // 不等式解集阴影（最底层）
+    if (data.kind === 'inequality' && Array.isArray(data.intervals) && data.intervals.length) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(m.l, m.t, plotW, plotH);
+      ctx.clip();
+      ctx.fillStyle = COL.shade;
+      for (const iv of data.intervals) {
+        let x1 = (iv.lo === null || iv.lo === undefined) ? view.xmin : iv.lo;
+        let x2 = (iv.hi === null || iv.hi === undefined) ? view.xmax : iv.hi;
+        if (x2 < view.xmin || x1 > view.xmax) continue;
+        x1 = Math.max(x1, view.xmin);
+        x2 = Math.min(x2, view.xmax);
+        const px1 = X(x1), px2 = X(x2);
+        if (px2 - px1 < 4) ctx.fillRect(px1 - 2, m.t, 4, plotH);
+        else ctx.fillRect(px1, m.t, px2 - px1, plotH);
+      }
+      ctx.restore();
+    }
 
     const xstep = niceStep(view.xmax - view.xmin, Math.max(4, Math.round(plotW / 85)));
     const ystep = niceStep(view.ymax - view.ymin, Math.max(3, Math.round(plotH / 62)));
@@ -469,6 +506,48 @@ export class GraphController {
         prev = y;
       }
       ctx.stroke();
+    }
+    // 不等式临界点 / 定义域断点
+    if (this.showRoots && data.kind === 'inequality' && Array.isArray(data.breakpoints) && data.breakpoints.length) {
+      let lastLbl = -Infinity;
+      for (const b of data.breakpoints) {
+        if (!Number.isFinite(b.x) || b.x < view.xmin || b.x > view.xmax) continue;
+        const px = X(b.x);
+        ctx.strokeStyle = COL.major;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(px, m.t); ctx.lineTo(px, m.t + plotH); ctx.stroke();
+        const hasAxis = view.ymin <= 0 && view.ymax >= 0;
+        const py = hasAxis ? Y(0) : m.t + plotH / 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.6, 0, Math.PI * 2);
+        if (b.kind === 2) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = COL.root;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = COL.root;
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        const label = `x = ${fmtNum(b.x, 6)}`;
+        ctx.font = 'bold 12px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+        const tw = ctx.measureText(label).width;
+        if (px - tw / 2 > lastLbl + 26 && px - tw / 2 > m.l + 2 && px + tw / 2 < m.l + plotW - 2) {
+          const tx = px - tw / 2;
+          const ty = Math.max(m.t + 2, Math.min(m.t + plotH - 18, py - 24));
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.fillRect(tx - 4, ty - 1, tw + 8, 16);
+          ctx.fillStyle = COL.root;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText(label, tx, ty);
+          lastLbl = px + tw / 2;
+        }
+      }
     }
     // 根标记
     if (this.showRoots && data.roots && data.roots.length) {

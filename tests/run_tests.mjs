@@ -262,6 +262,54 @@ console.log('== 4. 表达式计算模式 ==');
   chk('fmtNum 12 digits', fmtNum(1.4142135623730951) === '1.414213562373');
 }
 
+console.log('== 4.5 不等式（通用区间法） ==');
+{
+  const c = run('7-2x>-3');
+  chk('ineq lin ok/kind', c.ok && c.kind === 'inequality', c.summary);
+  chk('ineq lin summary', c.summary === 'x < 5', c.summary);
+  chk('ineq lin steps', c.steps.includes('移项整理') && c.steps.includes('划分区间并取点判号') && c.steps.includes('临界点'));
+  chk('ineq lin verify', c.verify.includes('√ 成立') && c.verify.includes('不包含') && c.verify.includes('端点检查'));
+  chk('ineq lin graph', c.graph && c.graph.kind === 'inequality' && c.graph.intervals.length === 1 && c.graph.breakpoints.length === 1, JSON.stringify(c.graph && c.graph.intervals));
+  chk('ineq lin evalY', c.graph.evalY(0).ok && Math.abs(c.graph.evalY(0).y - 10) < 1e-9, JSON.stringify(c.graph.evalY(0)));
+  const ge = run('2x+1 >= 7');
+  chk('ineq ge summary', ge.summary === 'x ≥ 3', ge.summary);
+  chk('ineq ge closed endpoint', ge.verify.includes('该端点包含在解集中'));
+  chk('ineq neg flip', run('-2x > 4').summary === 'x < -2', run('-2x > 4').summary);
+  const q = run('x^2-5x+6>=0');
+  chk('ineq quad ge', q.summary === 'x ≤ 2 或 x ≥ 3', q.summary);
+  chk('ineq quad graph', q.graph && q.graph.intervals.length === 2 && q.graph.breakpoints.length === 2);
+  chk('ineq quad view', (() => { const v = computeDefaultView(q.graph); return v.xmin < 2 && v.xmax > 3 && v.ymin <= 0; })());
+  chk('ineq quad lt', run('x^2-5x+6<0').summary === '2 < x < 3');
+  chk('ineq no solution', run('x^2+1<0').summary === '无解');
+  chk('ineq all real', run('x^2+1>0').summary.includes('全体实数'));
+  chk('ineq single point', run('(x-1)^2<=0').summary === 'x = 1');
+  chk('ineq even', run('(x-1)^2>0').summary === 'x < 1 或 x > 1');
+  chk('ineq rational 1/x', run('1/x>0').summary === 'x > 0');
+  const r2 = run('(x-1)/(x-2)>=0');
+  chk('ineq rational sign chart', r2.summary === 'x ≤ 1 或 x > 2', r2.summary);
+  chk('ineq sqrt gt', run('sqrt(x-1)>0').summary === 'x > 1');
+  chk('ineq sqrt ge', run('sqrt(x-1)>=0').summary === 'x ≥ 1');
+  chk('ineq ln', run('ln(x)>0').summary === 'x > 1');
+  chk('ineq const true', run('2>1').summary.includes('全体实数'));
+  chk('ineq const false', run('1>2').summary === '无解');
+  chk('ineq unicode ≤', run('x^2 ≤ 4').summary === '-2 ≤ x ≤ 2', run('x^2 ≤ 4').summary);
+  chk('ineq fullwidth ＞', run('7-2x＞-3').summary === 'x < 5', run('7-2x＞-3').summary);
+  const ab = run('abs(x)<2');
+  chk('ineq abs', ab.summary === '-2 < x < 2', ab.summary);
+  chk('ineq exp', run('e^x>1').summary === 'x > 0');
+  const cu = run('x^3-x>=0');
+  chk('ineq cubic', cu.summary === '-1 ≤ x ≤ 0 或 x ≥ 1', cu.summary);
+  const p = run('a*x>1', 'x');
+  chk('ineq param rejected', p.ok === false && p.summary.includes('暂不支持含参数'), p.summary);
+  const mv = run('x+y>1', 'x,y');
+  chk('ineq multi var rejected', mv.ok === false && mv.summary.includes('变量'), mv.summary);
+  const mr = run('x>1, x<5', 'x');
+  chk('ineq multiple rejected', mr.ok === false && mr.summary.includes('只能有一个不等号'), mr.summary);
+  const mx = run('x=1>0', 'x');
+  chk('ineq mixed rejected', mx.ok === false && mx.summary.includes('不能同时'), mx.summary);
+  chk('ineq empty side rejected', run('x>').ok === false);
+}
+
 console.log('== 5. 2D 预览排版 ==');
 const fakeMeasure = (s, size) => [...String(s)].length * size * 0.55;
 function prev(f) { return buildPreviewLayout(f, fakeMeasure); }
@@ -288,6 +336,12 @@ function prev(f) { return buildPreviewLayout(f, fakeMeasure); }
   chk('preview parser segments', p.ok && p.segments.length === 2);
   const p2 = parsePreviewFormula('x=1=2');
   chk('preview rejects double equals', p2.ok === false);
+  const pi = parsePreviewFormula('x^2 ≤ 4');
+  chk('preview inequality relation', pi.ok && pi.segments[0].hasEq === true && pi.segments[0].rel === '<=', JSON.stringify(pi.segments && pi.segments[0]));
+  const pg = prev('7-2x>-3');
+  chk('preview inequality layout', pg.ok && pg.hasEq === true);
+  const pbad = parsePreviewFormula('x<1<2');
+  chk('preview rejects double relations', pbad.ok === false);
 }
 
 console.log('== 6. 小键盘与选区套用 ==');
@@ -309,6 +363,9 @@ console.log('== 6. 小键盘与选区套用 ==');
   chk('sqrt key slots match VB6', JSON.stringify(sqrtSlots) === '[[],[12],[0],[14]]', JSON.stringify(sqrtSlots));
   chk('action tips 4', Object.keys(ACTION_TIPS).length === 4 && Object.values(ACTION_TIPS).every(v => v[0] && v[1]));
   chk('tips descriptive examples', tabs[0][22].tipDesc.includes('3.14159') && tabs[0][23].tipDesc.includes('2.71828'));
+  const symCaps = tabs[3].map(k => k.cap);
+  chk('symbol tab has inequality keys', ['>', '<', '≥', '≤'].every(x => symCaps.includes(x)), symCaps.join(''));
+  chk('inequality keys insert relation', tabs[3][12].ins === '>' && tabs[3][13].ins === '<' && tabs[3][20].ins === '≥' && tabs[3][21].ins === '≤');
 }
 {
   const sqrtDef = { ins: 'sqrt()', back: 1 };

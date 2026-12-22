@@ -3,7 +3,7 @@ import {
   parseExpression, evalReal, evalComplex, collectVars, containsVar, containsAnyVar,
   toPoly, toRational, trimPoly, isZeroPoly, polyDegree, polyAdd, polySub, polyMul,
   polyScale, polyEvalReal, polyEvalComplex, polyToString, fmtNum, fmtComplex,
-  describeCalc, astToText, FUNCS, normalizeInput, isConstNode, constValue
+  describeCalc, astToText, FUNCS, normalizeInput, isConstNode, constValue, relDisplay
 } from './expr.js';
 
 // ---------------- 通用工具 ----------------
@@ -1515,6 +1515,565 @@ function appendMultiHint(res, multiVars) {
   return res;
 }
 
+// ---------------- 不等式（通用区间法） ----------------
+const INEQ_SCAN_LO = -20;
+const INEQ_SCAN_HI = 20;
+const INEQ_SCAN_N = 4000;
+
+function ineqRelCn(rel) {
+  if (rel === '>') return '大于';
+  if (rel === '>=') return '大于或等于';
+  if (rel === '<') return '小于';
+  return '小于或等于';
+}
+
+function compareValues(lv, rv, rel, tol) {
+  const dv = lv - rv;
+  if (rel === '>') return dv > tol;
+  if (rel === '>=') return dv >= -tol;
+  if (rel === '<') return dv < -tol;
+  return dv <= tol;
+}
+
+// 查找顶层关系符号（=、>、<、>=、<=）；输入应为 normalizeInput 之后的文本
+function findTopLevelRelations(text) {
+  const out = [];
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (depth === 0) {
+      if (ch === '>' || ch === '<') {
+        if (text[i + 1] === '=') { out.push({ pos: i, len: 2, rel: ch + '=' }); i++; }
+        else out.push({ pos: i, len: 1, rel: ch });
+      } else if (ch === '=') {
+        out.push({ pos: i, len: 1, rel: '=' });
+      }
+    }
+  }
+  return out;
+}
+
+function snapNear(x) {
+  if (Math.abs(x) < 1e-9) return 0;
+  const sv = Math.round(x * 1e9) / 1e9;
+  return Math.abs(sv - x) <= 1e-6 * (1 + Math.abs(x)) ? sv : x;
+}
+
+function solveInequalityConstant(L, R, rel, rawDisp) {
+  const rd = relDisplay(rel);
+  let lv, rv;
+  try {
+    lv = evalReal(L, {});
+    rv = evalReal(R, {});
+  } catch (e) {
+    return errResult(`计算错误：${e.message}`, `【错误】\n  计算 ${rawDisp} 时出错：${e.message}\n  请检查函数定义域（如 sqrt 的参数不能为负、ln 的真数必须大于 0、分母不能为 0）。`, '');
+  }
+  if (!Number.isFinite(lv) || !Number.isFinite(rv)) {
+    return errResult(`计算错误：常数运算结果无效`, `【错误】\n  计算 ${rawDisp} 时结果不是有限实数。`, '');
+  }
+  const hold = compareValues(lv, rv, rel, 1e-9);
+  const steps = [
+    '【原不等式】',
+    `  ${rawDisp}`,
+    '',
+    '【化简】',
+    '  式子中不含未知数，直接计算左右两边：',
+    `    左边 = ${fmtNum(lv)}`,
+    `    右边 = ${fmtNum(rv)}`,
+    ''
+  ];
+  let summary, verify;
+  if (hold) {
+    steps.push('【结论】', `  ${fmtNum(lv)} ${rd} ${fmtNum(rv)} 成立，与未知数取值无关。`, '  解集为全体实数。');
+    summary = '全体实数（任意实数都成立）';
+    verify = `该不等式不含未知数，且 ${fmtNum(lv)} ${rd} ${fmtNum(rv)} 成立，因此对任意实数恒成立。\n验算通过。`;
+  } else {
+    steps.push('【结论】', `  ${fmtNum(lv)} ${rd} ${fmtNum(rv)} 不成立，与未知数取值无关。`, '  解集为空（无解）。');
+    summary = '无解';
+    verify = `该不等式不含未知数，且 ${fmtNum(lv)} ${rd} ${fmtNum(rv)} 不成立，因此无解。\n没有需要代入验算的解。`;
+  }
+  return { ok: true, kind: 'inequality', summary, steps: steps.join('\n'), verify, solutions: [], graph: null, meta: {} };
+}
+
+function solveInequalityCore(L, R, v, rel, rawDisp) {
+  const rd = relDisplay(rel);
+  const steps = [];
+  const addL = (s = '') => steps.push(s);
+  const f = (x) => {
+    try {
+      const env = { [v]: x };
+      const lv = evalReal(L, env);
+      const rv = evalReal(R, env);
+      const y = lv - rv;
+      if (!Number.isFinite(lv) || !Number.isFinite(rv) || !Number.isFinite(y)) return null;
+      return { y, lv, rv };
+    } catch { return null; }
+  };
+  const satF = (fv, epsZero = 0) => {
+    if (rel === '>') return fv > epsZero;
+    if (rel === '>=') return fv >= -epsZero;
+    if (rel === '<') return fv < -epsZero;
+    return fv <= epsZero;
+  };
+
+  let bps = [];
+  const addBp = (x, kind) => {
+    if (!Number.isFinite(x) || Math.abs(x) > 1e15) return;
+    for (const b of bps) {
+      if (Math.abs(b.x - x) <= 1e-7 * (1 + Math.abs(x))) { if (kind === 2) b.kind = 2; return; }
+    }
+    if (bps.length >= 400) return;
+    bps.push({ x, kind });
+  };
+  const sortBp = () => bps.sort((a, b) => a.x - b.x);
+
+  const collectPolyRoots = (coeffs, rkind) => {
+    if (polyDegree(coeffs) <= 0) return;
+    let roots = [];
+    try { roots = polyRoots(coeffs); } catch { roots = []; }
+    for (const r of roots) {
+      if (Math.abs(r.im || 0) <= 1e-6 * (1 + Math.abs(r.re))) addBp(r.re, rkind);
+    }
+  };
+
+  const bisect = (a, b, fa) => {
+    let lo = a, hi = b, flo = fa;
+    for (let k = 0; k < 100; k++) {
+      const mid = (lo + hi) / 2;
+      const rm = f(mid);
+      if (!rm) return null;
+      const fm = rm.y;
+      if (Math.abs(fm) < 1e-14) return mid;
+      if ((flo < 0 && fm > 0) || (flo > 0 && fm < 0)) hi = mid;
+      else { lo = mid; flo = fm; }
+      if (Math.abs(hi - lo) <= 1e-14 * (1 + Math.abs(mid))) break;
+    }
+    return (lo + hi) / 2;
+  };
+
+  const newtonPolish = (x0) => {
+    let x = x0;
+    for (let k = 0; k < 80; k++) {
+      const r = f(x);
+      if (!r) return null;
+      if (Math.abs(r.y) <= 1e-12) break;
+      const h = 1e-6 * (1 + Math.abs(x));
+      const rp = f(x + h), rm = f(x - h);
+      if (!rp || !rm) return null;
+      const d = (rp.y - rm.y) / (2 * h);
+      if (Math.abs(d) < 1e-14) return null;
+      const nx = x - r.y / d;
+      if (!Number.isFinite(nx) || Math.abs(nx - x) > 2) return null;
+      x = nx;
+    }
+    const r = f(x);
+    if (r && Math.abs(r.y) <= 1e-6) return x;
+    return null;
+  };
+
+  const domainBoundary = (a, b, okA) => {
+    let lo = a, hi = b;
+    for (let k = 0; k < 80; k++) {
+      const mid = (lo + hi) / 2;
+      const okM = f(mid) !== null;
+      if (okM === okA) lo = mid; else hi = mid;
+      if (Math.abs(hi - lo) <= 1e-13 * (1 + Math.abs(mid))) break;
+    }
+    return (lo + hi) / 2;
+  };
+
+  const scanNumeric = () => {
+    const n = INEQ_SCAN_N;
+    const dx = (INEQ_SCAN_HI - INEQ_SCAN_LO) / n;
+    const xs = [], ys = [];
+    for (let i = 0; i <= n; i++) {
+      const x = INEQ_SCAN_LO + dx * i;
+      const r = f(x);
+      xs.push(x);
+      ys.push(r ? r.y : null);
+    }
+    for (let i = 1; i <= n; i++) {
+      const y0 = ys[i - 1], y1 = ys[i];
+      if (y0 === null || y1 === null) continue;
+      if (Math.abs(y0) <= 1e-12) addBp(xs[i - 1], 1);
+      else if (Math.abs(y1) <= 1e-12) addBp(xs[i], 1);
+      else if ((y0 < 0 && y1 > 0) || (y0 > 0 && y1 < 0)) {
+        const root = bisect(xs[i - 1], xs[i], y0);
+        if (root !== null) addBp(root, 1);
+      }
+    }
+    for (let i = 1; i < n; i++) {
+      const y0 = ys[i - 1], y1 = ys[i], y2 = ys[i + 1];
+      if (y0 === null || y1 === null || y2 === null) continue;
+      if (Math.abs(y1) <= Math.abs(y0) && Math.abs(y1) <= Math.abs(y2) && Math.abs(y1) < 1e-3) {
+        const root = newtonPolish(xs[i]);
+        if (root !== null) addBp(root, 1);
+      }
+    }
+    for (let i = 1; i <= n; i++) {
+      const okPrev = ys[i - 1] !== null, okCur = ys[i] !== null;
+      if (okPrev !== okCur) {
+        const bd = domainBoundary(xs[i - 1], xs[i], okPrev);
+        addBp(snapNear(bd), 2);
+      }
+    }
+  };
+
+  // ---------- 第 1 步：移项整理 ----------
+  addL('【原不等式】');
+  addL(`  ${rawDisp}`);
+  addL(`  求解变量：${v}；不等号：${rd}（${ineqRelCn(rel)}）`);
+  addL('');
+  addL('【第 1 步】移项整理');
+  if (!containsAnyVar(R)) {
+    let rv = null;
+    try { rv = evalReal(R, {}); } catch {}
+    if (rv !== null && Number.isFinite(rv) && rv > 0) {
+      addL(`  ① 两边同时减去 ${fmtNum(rv)}（把右边的常数项移到左边，移项变号，不等号方向不变）：`);
+      addL(`     ${astToText(L)} - ${fmtNum(rv)} ${rd} 0`);
+    } else if (rv !== null && Number.isFinite(rv) && rv < 0) {
+      addL(`  ① 两边同时加上 ${fmtNum(-rv)}（把右边的常数项移到左边，移项变号，不等号方向不变）：`);
+      addL(`     ${astToText(L)} + ${fmtNum(-rv)} ${rd} 0`);
+    } else if (rv !== null && Number.isFinite(rv)) {
+      addL('  ① 右边为 0，无需移项：');
+      addL(`     ${astToText(L)} ${rd} 0`);
+    } else {
+      addL('  ① 把右边移到左边（移项变号，不等号方向不变）：');
+      addL(`     ${astToText(L)} - (${astToText(R)}) ${rd} 0`);
+    }
+  } else {
+    addL('  ① 把右边整体移到左边（右边各项都变号，不等号方向不变）：');
+    addL(`     ${astToText(L)} - (${astToText(R)}) ${rd} 0`);
+  }
+  const F = { t: 'bin', op: '-', a: L, b: R };
+  let rat = null;
+  try { rat = toRational(F, v); } catch { rat = null; }
+  const isPolyLike = !!rat;
+  if (rat) {
+    const pn = trimPoly(rat.num), pd = trimPoly(rat.den);
+    if (polyDegree(pd) <= 0) {
+      addL(`  ② 展开括号、合并同类项并按 ${v} 的次数从高到低排列：`);
+      if (isZeroPoly(pn)) addL(`     f(${v}) = 0（各项全部抵消）`);
+      else addL(`     ${polyToString(pn, v)} ${rd} 0`);
+    } else {
+      addL('  ② 通分并合并同类项（分母不为 0）：');
+      addL(`     [${polyToString(pn, v)}] / [${polyToString(pd, v)}] ${rd} 0`);
+      addL(`     其中分母不能为 0：${polyToString(pd, v)} ≠ 0`);
+    }
+    addL(`  记 f(${v}) = 左边 - 右边，问题化为判断 f(${v}) ${rd} 0 成立的 ${v} 的取值范围。`);
+  } else {
+    addL('  ② 该不等式含指数、对数、三角或根式等非多项式结构，无法整理成多项式，改用通用区间法（数值求临界点）求解。');
+    addL(`  记 f(${v}) = 左边 - 右边，问题化为判断 f(${v}) ${rd} 0 成立的 ${v} 的取值范围。`);
+  }
+  addL('');
+
+  // ---------- 第 2 步：临界点 ----------
+  if (rat) {
+    addL('【第 2 步】求临界点（零点）与定义域限制');
+    const pn = trimPoly(rat.num), pd = trimPoly(rat.den);
+    if (isZeroPoly(pn)) {
+      addL(`  f(${v}) 恒等于 0，没有需要划分的临界点。`);
+    } else {
+      collectPolyRoots(pn, 1);
+      if (polyDegree(pd) > 0) collectPolyRoots(pd, 2);
+    }
+    sortBp();
+    const rootCnt = bps.filter(b => b.kind === 1).length;
+    const holeCnt = bps.length - rootCnt;
+    if (rootCnt === 0) {
+      addL(`  令 f(${v}) = 0，在实数范围内没有零点，f(${v}) 的符号在整个定义域上不变。`);
+    } else {
+      addL(`  令 f(${v}) = 0，解得实数零点（不等号可能在这些点处变号）：`);
+      for (const b of bps) if (b.kind === 1) addL(`    ${v} = ${fmtNum(b.x)}`);
+    }
+    if (holeCnt > 0) {
+      addL('  定义域限制：分母不能为 0（这些点不在定义域内，解集一定不含它们）：');
+      for (const b of bps) if (b.kind === 2) addL(`    ${v} = ${fmtNum(b.x)}`);
+    }
+  } else {
+    addL('【第 2 步】数值扫描求临界点与定义域断点');
+    addL(`  该不等式不是多项式/有理不等式，在搜索区间 [${fmtNum(INEQ_SCAN_LO)}, ${fmtNum(INEQ_SCAN_HI)}] 上等分 ${INEQ_SCAN_N} 个小区间逐点计算 f(${v})：`);
+    addL('  - 函数值变号处用二分法逼近零点，并检查局部极小值处的偶重零点；');
+    addL('  - 有定义与无定义的边界（分母为 0、对数真数不大于 0、偶次根号内为负等）用二分法定位。');
+    scanNumeric();
+    sortBp();
+    if (bps.length === 0) {
+      addL('  在搜索区间内没有找到零点或定义域断点。');
+    } else {
+      addL(`  共找到 ${bps.length} 个临界点 / 定义域断点：`);
+      for (const b of bps) {
+        if (b.kind === 2) addL(`    ${v} = ${fmtNum(b.x)}（定义域断点）`);
+        else addL(`    ${v} = ${fmtNum(b.x)}（零点，f(${v}) = 0）`);
+      }
+    }
+  }
+  addL('');
+
+  // ---------- 区间取点判号辅助 ----------
+  const evalRegion = (loInf, lo, hiInf, hi) => {
+    let cands;
+    if (loInf && hiInf) cands = [0];
+    else if (loInf) cands = [hi - 1, hi - 0.5, hi * 2 - 1, hi - 10];
+    else if (hiInf) cands = [lo + 1, lo + 0.5, lo * 2 + 1, lo + 10];
+    else cands = [(lo + hi) / 2, (2 * lo + hi) / 3, (lo + 2 * hi) / 3];
+    for (const xv of cands) {
+      if (!loInf && !(xv > lo)) continue;
+      if (!hiInf && !(xv < hi)) continue;
+      const r = f(xv);
+      if (r) return { ok: true, x: xv, y: r.y, sat: satF(r.y, 0) };
+    }
+    return { ok: false, sat: false };
+  };
+
+  // ---------- 第 3 步：划分区间并取点判号 ----------
+  addL('【第 3 步】划分区间并取点判号');
+  if (!bps.length) addL('  没有临界点，整个定义域就是一个区间：');
+  else addL(`  以上 ${bps.length} 个点把定义域分成 ${bps.length + 1} 个区间，在每个区间内任取一点代入 f(${v})，判断是否满足 f(${v}) ${rd} 0：`);
+  for (let i = 0; i <= bps.length; i++) {
+    let loInf, lo, hiInf, hi, lbl;
+    if (i === 0) {
+      if (!bps.length) { loInf = true; lo = 0; hiInf = true; hi = 0; lbl = '(-∞, +∞)'; }
+      else { loInf = true; lo = 0; hiInf = false; hi = bps[0].x; lbl = `(-∞, ${fmtNum(bps[0].x)})`; }
+    } else if (i === bps.length) {
+      loInf = false; lo = bps[bps.length - 1].x; hiInf = true; hi = 0; lbl = `(${fmtNum(lo)}, +∞)`;
+    } else {
+      loInf = false; lo = bps[i - 1].x; hiInf = false; hi = bps[i].x; lbl = `(${fmtNum(lo)}, ${fmtNum(hi)})`;
+    }
+    const er = evalRegion(loInf, lo, hiInf, hi);
+    if (!er.ok) {
+      addL(`  区间 ${lbl}：不在定义域内（或无法取值），跳过。`);
+    } else if (er.sat) {
+      addL(`  区间 ${lbl}：取 ${v} = ${fmtNum(er.x)}，f(${fmtNum(er.x)}) = ${fmtNum(er.y)}，满足 f(${v}) ${rd} 0  √`);
+    } else {
+      addL(`  区间 ${lbl}：取 ${v} = ${fmtNum(er.x)}，f(${fmtNum(er.x)}) = ${fmtNum(er.y)}，不满足 f(${v}) ${rd} 0  ×`);
+    }
+  }
+  if (bps.length) {
+    addL('  临界点本身是否取到：');
+    for (const b of bps) {
+      const r = f(b.x);
+      if (r) {
+        if (satF(r.y, 1e-7)) addL(`    ${v} = ${fmtNum(b.x)}：f = ${fmtNum(r.y)}，满足 ${rd} 0，该点包含在解集中。`);
+        else addL(`    ${v} = ${fmtNum(b.x)}：f = ${fmtNum(r.y)}，不满足 ${rd} 0（严格不等号不取等号点），不包含。`);
+      } else {
+        addL(`    ${v} = ${fmtNum(b.x)}：原式在该点无定义（分母为 0 / 对数无意义 / 根号内为负等），不包含。`);
+      }
+    }
+  }
+  addL('');
+
+  // ---------- 合并解集区间 ----------
+  let ivs = [];
+  const addIv = (iv) => { if (ivs.length < 420) ivs.push({ ...iv }); };
+  {
+    const er = evalRegion(true, 0, bps.length === 0, bps.length ? bps[0].x : 0);
+    if (er.ok && er.sat) {
+      if (bps.length) addIv({ loInf: true, lo: 0, hiInf: false, hi: bps[0].x, loClosed: false, hiClosed: false });
+      else addIv({ loInf: true, lo: 0, hiInf: true, hi: 0, loClosed: false, hiClosed: false });
+    }
+  }
+  for (let i = 0; i < bps.length; i++) {
+    const b = bps[i];
+    const rb = f(b.x);
+    if (rb && satF(rb.y, 1e-7)) addIv({ loInf: false, lo: b.x, hiInf: false, hi: b.x, loClosed: true, hiClosed: true });
+    const hiInf = i === bps.length - 1;
+    const er = evalRegion(false, b.x, hiInf, hiInf ? 0 : bps[i + 1].x);
+    if (er.ok && er.sat) {
+      if (hiInf) addIv({ loInf: false, lo: b.x, hiInf: true, hi: 0, loClosed: false, hiClosed: false });
+      else addIv({ loInf: false, lo: b.x, hiInf: false, hi: bps[i + 1].x, loClosed: false, hiClosed: false });
+    }
+  }
+  {
+    const out = [];
+    for (const iv of ivs) {
+      if (!out.length) { out.push({ ...iv }); continue; }
+      const w = out[out.length - 1];
+      if (w.hiInf) continue;
+      if (iv.loInf) { out.push({ ...iv }); continue; }
+      if (Math.abs(w.hi - iv.lo) <= 1e-7 * (1 + Math.abs(w.hi))) {
+        if (w.hiClosed || iv.loClosed) {
+          w.hi = iv.hi; w.hiInf = iv.hiInf; w.hiClosed = iv.hiClosed;
+        } else out.push({ ...iv });
+      } else out.push({ ...iv });
+    }
+    ivs = out;
+  }
+
+  const ivNatural = (iv) => {
+    if (iv.loInf && iv.hiInf) return '全体实数';
+    if (iv.loInf) return `${v} ${iv.hiClosed ? '≤' : '<'} ${fmtNum(iv.hi)}`;
+    if (iv.hiInf) return `${v} ${iv.loClosed ? '≥' : '>'} ${fmtNum(iv.lo)}`;
+    if (iv.loClosed && iv.hiClosed && Math.abs(iv.hi - iv.lo) <= 1e-9 * (1 + Math.abs(iv.lo))) return `${v} = ${fmtNum(iv.lo)}`;
+    return `${fmtNum(iv.lo)} ${iv.loClosed ? '≤' : '<'} ${v} ${iv.hiClosed ? '≤' : '<'} ${fmtNum(iv.hi)}`;
+  };
+  const ivBracket = (iv) => {
+    const l = iv.loInf ? '(-∞, ' : (iv.loClosed ? `[${fmtNum(iv.lo)}, ` : `(${fmtNum(iv.lo)}, `);
+    const r = iv.hiInf ? '+∞)' : (iv.hiClosed ? `${fmtNum(iv.hi)}]` : `${fmtNum(iv.hi)})`);
+    return l + r;
+  };
+  const buildSummaryText = () => {
+    if (!ivs.length) return '无解';
+    if (ivs.length === 1 && ivs[0].loInf && ivs[0].hiInf) return '全体实数（任意实数都成立）';
+    if (ivs.length > 6) {
+      const head = ivs.slice(0, 4).map(ivNatural).join(' 或 ');
+      return `${head}；… 共 ${ivs.length} 段解集（完整列表见解题步骤）`;
+    }
+    return ivs.map(ivNatural).join(' 或 ');
+  };
+
+  // ---------- 第 4 步：合并区间 ----------
+  addL('【第 4 步】合并区间，写出解集');
+  let summary;
+  if (!ivs.length) {
+    addL('  没有任何区间或点满足条件，解集为空（无解）。');
+    summary = '无解';
+  } else if (ivs.length === 1 && ivs[0].loInf && ivs[0].hiInf) {
+    addL('  所有区间首尾相接，覆盖整个定义域，解集为全体实数。');
+    summary = '全体实数（任意实数都成立）';
+  } else {
+    for (const iv of ivs) addL(`  ${ivNatural(iv)}    即 ${v} ∈ ${ivBracket(iv)}`);
+    summary = buildSummaryText();
+  }
+  addL('');
+  addL('【答案】');
+  addL(`  ${summary}`);
+  if (!isPolyLike && ivs.length > 0) {
+    addL(`  注：该不等式含非多项式结构，临界点在数值搜索区间 [${fmtNum(INEQ_SCAN_LO)}, ${fmtNum(INEQ_SCAN_HI)}] 内求得，区间外的情况未扫描。`);
+  }
+
+  // ---------- 验算 ----------
+  const repPoint = (iv) => {
+    if (iv.loInf && iv.hiInf) return 0;
+    if (iv.loInf) return iv.hi - 1;
+    if (iv.hiInf) return iv.lo + 1;
+    if (Math.abs(iv.hi - iv.lo) <= 1e-12) return iv.lo;
+    return (iv.lo + iv.hi) / 2;
+  };
+  const substText = (xv) => {
+    const r = f(xv);
+    if (!r) return { text: `  取 ${v} = ${fmtNum(xv)}：代入时超出定义域或无法求值  × 不成立\n`, pass: false };
+    let out = `  取 ${v} = ${fmtNum(xv)}：\n    左边 = ${fmtNum(r.lv)}\n    右边 = ${fmtNum(r.rv)}\n`;
+    if (compareValues(r.lv, r.rv, rel, 1e-9)) {
+      out += `    左边 ${rd} 右边  √ 成立\n`;
+      return { text: out, pass: true };
+    }
+    out += `    左边 ${rd} 右边  × 不成立\n`;
+    return { text: out, pass: false };
+  };
+  let verify = '下面在每个解集区间（或解点）内取代表值代入原不等式，检查左右两边的大小关系。\n\n';
+  let passAll = true;
+  if (!ivs.length) {
+    verify += '该不等式无解（解集为空），没有满足条件的 x 可供代入。\n';
+    verify += '解题步骤已对所有区间逐一判号，均不满足原有不等号，因此解集为空。\n\n';
+  } else if (ivs.length === 1 && ivs[0].loInf && ivs[0].hiInf) {
+    verify += '【全体实数】解集为全体实数，任取三个代表值代入原不等式验证：\n';
+    for (const xv of [-1, 0, 1]) {
+      const r = substText(xv);
+      verify += r.text;
+      if (!r.pass) passAll = false;
+    }
+    verify += '\n';
+  } else {
+    ivs.forEach((iv, idx) => {
+      verify += `【区间 ${idx + 1}】解集：${ivNatural(iv)}\n`;
+      const r = substText(repPoint(iv));
+      verify += r.text;
+      if (!r.pass) passAll = false;
+      verify += '\n';
+    });
+  }
+  if (bps.length) {
+    verify += '【端点检查】临界点与定义域断点逐个代回原不等式：\n';
+    for (const b of bps) {
+      const r = f(b.x);
+      if (r) {
+        if (compareValues(r.lv, r.rv, rel, 1e-7)) verify += `  ${v} = ${fmtNum(b.x)}：左边 = ${fmtNum(r.lv)}，右边 = ${fmtNum(r.rv)}，满足 ${rd}，该端点包含在解集中。\n`;
+        else verify += `  ${v} = ${fmtNum(b.x)}：左边 = ${fmtNum(r.lv)}，右边 = ${fmtNum(r.rv)}，不满足 ${rd}，该端点不包含（开区间）。\n`;
+      } else {
+        verify += `  ${v} = ${fmtNum(b.x)}：原不等式在该点无定义（分母为 0 / 对数无意义 / 根号内为负等），不包含该点。\n`;
+      }
+    }
+    verify += '\n';
+  }
+  if (!ivs.length) verify += '结论：解集为空（无解）。';
+  else if (passAll) verify += '结论：解集中的每个区间（及包含的端点）代回均成立，验算通过。';
+  else verify += '注意：上面有代表值未通过验算，请检查输入或数值精度；该问题通常出现在解集边界附近。';
+
+  const graph = {
+    kind: 'inequality',
+    formula: rawDisp,
+    rel,
+    roots: bps.filter(b => b.kind === 1).map(b => b.x),
+    breakpoints: bps.map(b => ({ x: b.x, kind: b.kind })),
+    intervals: ivs.map(iv => ({
+      lo: iv.loInf ? null : iv.lo,
+      hi: iv.hiInf ? null : iv.hi,
+      loClosed: iv.loClosed,
+      hiClosed: iv.hiClosed
+    })),
+    note: '',
+    evalY: (x) => { const r = f(x); return r ? { ok: true, y: r.y } : { ok: false }; }
+  };
+
+  return {
+    ok: true,
+    kind: 'inequality',
+    summary,
+    steps: steps.join('\n'),
+    verify,
+    solutions: [],
+    graph,
+    meta: {}
+  };
+}
+
+function solveInequality(norm, op, varsRaw) {
+  const lTxt = norm.slice(0, op.pos).trim();
+  const rTxt = norm.slice(op.pos + op.len).trim();
+  const rawDisp = `${lTxt} ${relDisplay(op.rel)} ${rTxt}`;
+  if (!lTxt || !rTxt) {
+    return errResult('输入错误：不等号两边不能为空', '【输入错误】\n  例如：7 - 2x > -3', '');
+  }
+  let L, R;
+  try {
+    L = parseExpression(lTxt);
+    R = parseExpression(rTxt);
+  } catch (e) {
+    return errResult(`输入错误：不等式解析失败：${e.message}`, `【输入错误】\n  ${e.message}\n  请检查运算符、括号是否成对。`, '');
+  }
+  const declared = varsRaw
+    ? varsRaw.split(/[,;，；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean)
+    : [];
+  const appearingSet = new Set();
+  collectVars(L, appearingSet);
+  collectVars(R, appearingSet);
+  const appearList = [...appearingSet];
+  const usedDeclared = declared.filter(d => appearingSet.has(d));
+  if (usedDeclared.length > 1) {
+    return errResult(`输入错误：一个不等式含 ${usedDeclared.length} 个变量，无法得到一维解集`, `【提示】\n  不等式只支持单变量；请在“变量”框中只保留一个求解变量（其余字母会被当作符号参数）。`, '');
+  }
+  let solveVar;
+  let params = [];
+  if (usedDeclared.length === 1) {
+    solveVar = usedDeclared[0];
+    params = appearList.filter(x => x !== solveVar);
+  } else if (appearList.length === 1) {
+    solveVar = appearList[0];
+  } else if (appearList.length === 0) {
+    return solveInequalityConstant(L, R, op.rel, rawDisp);
+  } else {
+    return errResult(`输入错误：一个不等式含 ${appearList.length} 个变量，无法得到一维解集`, `【提示】\n  不等式只支持单变量；请在“变量”框中只写一个求解变量。`, '');
+  }
+  if (params.length > 0) {
+    return errResult('输入错误：暂不支持含参数的不等式（求解变量之外的字母视为符号参数）', `【提示】\n  不等式中的 ${params.join('、')} 被当作符号参数；当前暂不支持含参数不等式。\n  请把参数换成具体数值后再求解。`, '');
+  }
+  const res = solveInequalityCore(L, R, solveVar, op.rel, rawDisp);
+  const multiVars = [solveVar, ...params].filter(x => x.length > 1);
+  return appendMultiHint(res, multiVars);
+}
+
 // ---------------- 主入口 ----------------
 export function solveRequest(formula, varsInput = 'x') {
   const rawInput = String(formula ?? '').trim();
@@ -1523,6 +2082,17 @@ export function solveRequest(formula, varsInput = 'x') {
     return errResult('请先输入方程', '示例：\n  一元一次：2x + 3 = 7\n  一元二次：x^2 - 5x + 6 = 0\n  分式方程：1/x + 1/(x+1) = 1\n  方程组：x + y = 5, x - y = 1\n  表达式计算：sqrt(2)', '');
   }
   const norm = normalizeInput(rawInput);
+  // 含顶层不等号（> < >= <= ≥ ≤）：走通用区间法
+  const relOps = findTopLevelRelations(norm);
+  if (relOps.some(r => r.rel !== '=')) {
+    if (relOps.some(r => r.rel === '=')) {
+      return errResult('输入错误：同一个式子中不能同时出现等号和不等号', '【输入错误】\n  请只保留一种关系：解方程用 =，解不等式用 >、<、>=、<= 之一。', '');
+    }
+    if (relOps.length > 1 || splitTopLevel(norm).length > 1) {
+      return errResult('输入错误：一个式子中只能有一个不等号', '【输入错误】\n  当前一次只解一个不等式（不等式组暂不支持），请逐个输入。', '');
+    }
+    return solveInequality(norm, relOps[0], varsRaw);
+  }
   const declared = varsRaw
     ? varsRaw.split(/[,;，；\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean)
     : [];

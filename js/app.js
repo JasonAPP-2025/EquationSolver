@@ -354,6 +354,7 @@ function runSolve() {
   } else {
     card.classList.add('is-ok');
     if (res.kind === 'calc') stateTxt = '计算完成';
+    else if (res.kind === 'inequality') stateTxt = '解集';
     else if (res.kind === 'identity') stateTxt = '恒等式';
     else if (res.kind === 'no_solution' || res.kind === 'system_none') stateTxt = '无解';
     else if (res.kind === 'param') stateTxt = '符号解';
@@ -390,8 +391,9 @@ function bindResultButtons() {
     if (g && typeof g.evalY === 'function') {
       graphCtl.open(g);
     } else {
-      let reason = '当前内容暂不支持函数图像：仅支持单变量方程、可代入常数的方程与算术表达式。';
+      let reason = '当前内容暂不支持函数图像：仅支持单变量方程、可代入常数的方程、单变量不等式与算术表达式。';
       if (!res.ok) reason = '输入有误，无法绘制函数图像；请先修正输入的公式。';
+      else if (res.kind === 'inequality') reason = '该不等式不含未知数（或解集为空），没有可绘制的单变量函数图像。';
       else if (res.kind && res.kind.startsWith('system')) {
         reason = '当前为方程组（多方程 / 多变量），无法绘制单变量函数图像。';
         if (res.meta && res.meta.multiLetter && res.meta.multiLetter.length) {

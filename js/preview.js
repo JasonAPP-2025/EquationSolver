@@ -1,6 +1,6 @@
 // 2D 数学排版：公式预览、按键图标、多方程预览
 // 使用 Canvas 2D 自绘：折线根号 + 横线、上下分数、上标、斜体变量、多段自动换行
-import { parseExpression, fmtNum, normalizeInput, FUNCS } from './expr.js';
+import { parseExpression, fmtNum, normalizeInput, FUNCS, relDisplay } from './expr.js';
 
 const FONT_FAMILY = 'Cambria, "Cambria Math", "Times New Roman", "Songti SC", serif';
 const BASE_SIZE = 30; // 排版基准字号（px），绘制时整体缩放
@@ -28,23 +28,31 @@ export function parsePreviewFormula(formula) {
   if (parts.length > 8) return { ok: false, error: '最多预览 8 段' };
   const segs = [];
   for (const part of parts) {
-    const eqPos = [];
+    const rels = [];
     let d = 0;
     for (let i = 0; i < part.length; i++) {
       const ch = part[i];
       if (ch === '(') d++;
       else if (ch === ')') d--;
-      else if (ch === '=' && d === 0) eqPos.push(i);
+      else if (d === 0) {
+        if (ch === '>' || ch === '<') {
+          if (part[i + 1] === '=') { rels.push({ pos: i, len: 2, rel: ch + '=' }); i++; }
+          else rels.push({ pos: i, len: 1, rel: ch });
+        } else if (ch === '=') {
+          rels.push({ pos: i, len: 1, rel: '=' });
+        }
+      }
     }
-    if (eqPos.length > 1) return { ok: false, error: '每段最多一个等号' };
+    if (rels.length > 1) return { ok: false, error: '每段最多一个关系符号' };
     try {
-      if (eqPos.length === 1) {
-        const l = part.slice(0, eqPos[0]).trim();
-        const r = part.slice(eqPos[0] + 1).trim();
-        if (!l || !r) return { ok: false, error: '等号两侧不能为空' };
-        segs.push({ hasEq: true, L: parseExpression(l), R: parseExpression(r) });
+      if (rels.length === 1) {
+        const rel = rels[0];
+        const l = part.slice(0, rel.pos).trim();
+        const r = part.slice(rel.pos + rel.len).trim();
+        if (!l || !r) return { ok: false, error: '关系符号两侧不能为空' };
+        segs.push({ hasEq: true, rel: rel.rel, L: parseExpression(l), R: parseExpression(r) });
       } else {
-        segs.push({ hasEq: false, L: parseExpression(part), R: null });
+        segs.push({ hasEq: false, rel: '', L: parseExpression(part), R: null });
       }
     } catch (e) {
       return { ok: false, error: e.message };
@@ -279,7 +287,7 @@ function layoutAst(node, L, parentPrec = 0, ctxInfo = {}) {
 function buildSegLayout(seg, L) {
   if (!seg.hasEq) return layoutAst(seg.L, L, 0, { size: BASE_SIZE });
   const lw = layoutAst(seg.L, L, 0, { size: BASE_SIZE });
-  const eq = L.text('=', BASE_SIZE, false);
+  const eq = L.text(relDisplay(seg.rel), BASE_SIZE, false);
   const rw = layoutAst(seg.R, L, 0, { size: BASE_SIZE });
   const sp = L.space(BASE_SIZE * 0.24);
   return L.row([lw, sp, eq, sp, rw]);
