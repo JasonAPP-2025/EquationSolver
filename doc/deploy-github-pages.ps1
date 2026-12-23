@@ -183,8 +183,16 @@ function Invoke-Api {
   }
 
   $curlArgs += $Url
-  $result = Invoke-Native -FilePath "curl.exe" -Arguments $curlArgs -Capture
-  $code = $result.Output | Select-Object -Last 1
+  $code = "0"
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    $result = Invoke-Native -FilePath "curl.exe" -Arguments $curlArgs -Capture
+    $code = $result.Output | Select-Object -Last 1
+    if ($code -and $code -ne "0") {
+      break
+    }
+    Write-Host "GitHub API 请求失败（第 $attempt 次），5 秒后重试：$Method $Url"
+    Start-Sleep -Seconds 5
+  }
   $text = ""
   if (Test-Path -LiteralPath $outFile) {
     $text = [System.IO.File]::ReadAllText($outFile, [System.Text.Encoding]::UTF8)
