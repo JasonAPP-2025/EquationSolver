@@ -1,18 +1,18 @@
 // 界面交互：小键盘、2D 预览、求解结果、提示卡片、复制、函数图像
-import { solveRequest } from './solve.js?v=1.7';
-import { renderPreview, renderKeyIcon } from './preview.js?v=1.7';
-import { GraphController } from './graph.js?v=1.7';
-import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.7';
-import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.7';
-import { parseTriInput, triSolveRequest } from './triangle.js?v=1.7';
+import { solveRequest } from './solve.js?v=1.8';
+import { renderPreview, renderKeyIcon } from './preview.js?v=1.8';
+import { GraphController } from './graph.js?v=1.8';
+import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.8';
+import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.8';
+import { parseTriInput, triSolveRequest } from './triangle.js?v=1.8';
 import {
   unitCatCount, unitCatName, unitCatRgb, unitCatNum, unitLabel, unitDefaultState, unitShoeCat,
   unitConvert, unitFmt, unitParseVal, unitSummary, unitStepsText, unitVerifyText, drawUnitIcon, UNIT_CATS
-} from './units.js?v=1.7';
+} from './units.js?v=1.8';
 import {
   shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText,
   shoeSummary, shoeStepsText, shoeVerifyText
-} from './shoe.js?v=1.7';
+} from './shoe.js?v=1.8';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1002,6 +1002,7 @@ function bindUnitLive() {
   });
   $('unitSwap').addEventListener('click', () => {
     const u = state.unit;
+    if (u.cat === unitShoeCat()) return;   // 鞋码换算输入固定为脚长，不支持交换
     const t = u.inIdx; u.inIdx = u.resIdx; u.resIdx = t;
     renderUnitPanel();
     refreshUnitResult();
@@ -1084,6 +1085,14 @@ function renderUnitPanel() {
   const parsed = unitParseVal(u.valStr);
   const val = parsed.ok ? parsed.value : 0;
   const isShoe = u.cat === unitShoeCat();
+  if (isShoe) u.inIdx = 0;   // 鞋码换算：输入单位固定为「脚长(mm)」，隐藏输入单位左列
+  box.classList.toggle('shoe-mode', isShoe);
+  const gh = $('unitGridHead');
+  if (gh) gh.textContent = isShoe ? '全部换算结果（输入脚长(mm)，一次显示全部）' : '全部单位换算结果（一次显示全部）';
+  const hint = $('unitHint');
+  if (hint) hint.textContent = isShoe
+    ? '只需修改输入框中的脚长(mm) · 点击右侧任一行设为结果单位 · 点【图表显示】看全部尺码对照表'
+    : '数值可直接键入 · 点击左侧选输入单位 · 点击右侧任一行设为结果单位 · 点【图表显示】看全部单位大图';
   const shoeF = (isShoe && parsed.ok) ? shoeFootFrom(u.inIdx, val) : -1;
   const shoeInOk = isShoe && shoeF >= 0;
   const shoeResOk = isShoe && shoeInOk && shoeOutValid(u.resIdx, shoeF);
@@ -1098,10 +1107,10 @@ function renderUnitPanel() {
     rvEl.classList.toggle('bad', !parsed.ok);
   }
 
-  // 左列：输入单位（可滚动）
+  // 左列：输入单位（可滚动；鞋码换算固定脚长，不渲染且由 CSS 隐藏）
   const list = $('unitInList');
   list.innerHTML = '';
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < n && !isShoe; i++) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'unit-row' + (i === u.inIdx ? ' sel' : '');

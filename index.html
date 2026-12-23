@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-  <link rel="stylesheet" href="css/app.css?v=1.7">
+  <link rel="stylesheet" href="css/app.css?v=1.8">
 </head>
 <body>
   <div class="app-shell">
@@ -22,7 +22,7 @@
       <div class="brand">
         <img class="brand-icon" src="icons/icon-192.png" alt="" width="46" height="46">
         <div class="brand-text">
-          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.7 · 2026-12-23</span></h1>
+          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.8 · 2026-12-23</span></h1>
           <p>输入方程、不等式、表达式或三角形已知量，或切换「单位换算」，查看 2D 预览、解题步骤、验算与图像</p>
         </div>
       </div>
@@ -121,11 +121,11 @@
                 <div id="unitInList" class="unit-list" role="listbox" aria-label="输入单位"></div>
               </div>
               <div class="unit-right">
-                <div class="unit-col-head"><span>全部单位换算结果（一次显示全部）</span></div>
+                <div class="unit-col-head"><span id="unitGridHead">全部单位换算结果（一次显示全部）</span></div>
                 <div id="unitGridWrap" class="unit-grid-wrap"><div id="unitGrid" class="unit-grid"></div></div>
               </div>
             </div>
-            <div class="unit-hint">数值可直接键入 · 点击左侧选输入单位 · 点击右侧任一行设为结果单位 · 点【图表显示】看全部单位大图</div>
+            <div id="unitHint" class="unit-hint">数值可直接键入 · 点击左侧选输入单位 · 点击右侧任一行设为结果单位 · 点【图表显示】看全部单位大图</div>
           </div>
         </div>
 
@@ -224,6 +224,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=1.7"></script>
+  <script type="module" src="js/app.js?v=1.8"></script>
 </body>
 </html>

@@ -868,3 +868,8 @@ button { cursor: pointer; }
   .unit-list { max-height: 150px !important; }
   .uc-total { display: none; }
 }
+
+/* 鞋码换算模式：输入固定为脚长(mm)，隐藏左侧「输入单位」列与交换按钮，网格占满整行 */
+.unit-live.shoe-mode .unit-left { display: none; }
+.unit-live.shoe-mode .unit-swap { display: none; }
+.unit-live.shoe-mode .unit-right { flex: 1 1 auto; }
