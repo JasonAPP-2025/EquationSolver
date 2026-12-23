@@ -309,9 +309,18 @@ if ($changes) {
 }
 
 Write-Step "推送到 origin main"
-$code = Invoke-Git -GitArgs @("-C", $deployDir, "push", "origin", "main")
-if ($code -ne 0) {
-  throw "git push 失败"
+$pushOk = $false
+for ($attempt = 1; $attempt -le 5; $attempt++) {
+  $code = Invoke-Git -GitArgs @("-C", $deployDir, "push", "origin", "main")
+  if ($code -eq 0) {
+    $pushOk = $true
+    break
+  }
+  Write-Host "git push 失败（第 $attempt 次，网络可能抖动），5 秒后重试..."
+  Start-Sleep -Seconds 5
+}
+if (-not $pushOk) {
+  throw "git push 失败（已重试 5 次）"
 }
 
 # ---------------------------------------------------------------- Step 5 Pages

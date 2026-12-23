@@ -236,6 +236,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 | 更新后 iPad 还是旧版 | Service Worker 缓存了旧版本 | 同时改 `sw.js` 的 `CACHE`（如 `v2` → `v3`）和 `index.html` 的 `brand-ver` |
 | 控制台里中文输出乱码 | PowerShell 5.1 按 GBK 显示 UTF-8 | 只看状态码 / 用 `Get-Content -Encoding UTF8` 读文件 |
 | `git ls-remote` 卡住 | git 在等输入账号密码 | 设 `$env:GIT_TERMINAL_PROMPT="0"` |
+| `git push` 报 `Recv failure: Connection was reset` | GitHub 网络抖动 | 重试即可；`deploy-github-pages.ps1` 已内置 5 次重试（间隔 5 秒） |
+| `git credential fill` 报 `refusing to work with credential missing protocol field` | PowerShell profile 执行了 `chcp 65001`，或管道编码带 BOM | 用 `-NoProfile` 启动，或把控制台代码页临时切到 936 再读凭据；脚本已内置处理 |
 | 仓库名大小写不一致 | Pages 路径由仓库名决定 | 必须完全一致：`EquationSolver` → `/EquationSolver/` |
 
 其它注意：
