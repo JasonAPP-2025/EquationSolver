@@ -8,6 +8,8 @@ import { niceStep, computeDefaultView } from '../js/graph.js';
 import { buildKeyDefs, ACTION_TIPS } from '../js/keys.js';
 import { applyToken } from '../js/input-ops.js';
 import { parseExpression, evalReal, fmtNum, normalizeInput } from '../js/expr.js';
+import * as U from '../js/units.js';
+import * as SH from '../js/shoe.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -347,7 +349,8 @@ function prev(f) { return buildPreviewLayout(f, fakeMeasure); }
 console.log('== 6. 小键盘与选区套用 ==');
 {
   const tabs = buildKeyDefs();
-  chk('6 keypad tabs', tabs.length === 6);
+  chk('7 keypad tabs', tabs.length === 7);
+  chk('unit tab keys 24', tabs[6].length === 24 && tabs[6][0].cap === '7');
   let allTips = true, allIcons = true, all24 = true;
   tabs.forEach(t => {
     if (t.length !== 24) all24 = false;
@@ -358,9 +361,10 @@ console.log('== 6. 小键盘与选区套用 ==');
   chk('each tab 24 keys', all24);
   chk('all key tips non-empty', allTips);
   const iconCounts = tabs.map(t => t.filter(k => k.icon).length);
-  chk('icon keys distribution', iconCounts.join(',') === '2,3,3,3,3,0', iconCounts.join(','));
+  chk('icon keys distribution', iconCounts.join(',') === '2,3,3,3,3,0,2', iconCounts.join(','));
   const sqrtSlots = tabs.map(t => t.map((k, i) => k.icon === 'sqrt(x)' ? i : -1).filter(i => i >= 0));
-  chk('sqrt key slots match VB6', JSON.stringify(sqrtSlots) === '[[],[12],[0],[],[22],[]]', JSON.stringify(sqrtSlots));
+  chk('sqrt key slots match VB6', JSON.stringify(sqrtSlots) === '[[],[12],[0],[],[22],[],[]]', JSON.stringify(sqrtSlots));
+  chk('unit tab mirrors 123 keys', tabs[6].every((k, i) => k.cap === tabs[0][i].cap && k.ins === tabs[0][i].ins));
   chk('cbrt key in symbol tab', tabs[3][14].ins === 'cbrt()' && tabs[3][14].icon === 'cbrt(x)');
   chk('inverse trig tab keys', ['arcsin','arccos','arctan','arccot','arcsec','arccsc'].every((n,i) => tabs[4][i].ins === `${n}()`), tabs[4].slice(0,6).map(k=>k.ins).join(','));
   chk('triangle tab keys', tabs[5][0].ins === 'a=' && tabs[5][5].ins === 'γ=' && tabs[5].length === 24);
@@ -484,6 +488,94 @@ console.log('== 6.5 反三角函数、立方根、度分秒与三角形 ==');
   const over = run('a=3 b=4 c=5 α=30');
   chk('tri overdetermined', !over.ok && over.summary.includes('相互矛盾'));
 }
+console.log('== 6.6 单位换算（39 类 / 677 个单位，与 VB6 modUnit.bas 同源；PWA 未含货币汇率） ==');
+{
+  chk('unit cat count 39', U.unitCatCount() === 39, String(U.unitCatCount()));
+  chk('unit cat1 长度', U.unitCatName(0) === '长度', U.unitCatName(0));
+  chk('unit cat5 数据存储 renamed', U.unitCatName(4) === '数据存储', U.unitCatName(4));
+  chk('unit cat38 计数', U.unitCatName(37) === '计数', U.unitCatName(37));
+  chk('unit cat39 鞋码换算', U.unitCatName(38) === '鞋码换算' && U.unitShoeCat() === 38, U.unitCatName(38));
+  chk('unit total 677', U.UNIT_CATS.reduce((a, c) => a + c.units.length, 0) === 677);
+  chk('unit data 15 units', U.unitCatNum(4) === 15, String(U.unitCatNum(4)));
+  chk('unit data Bit(比特)', U.unitLabel(4, 0) === 'Bit(比特)', U.unitLabel(4, 0));
+  chk('unit data kbit(千比特)', U.unitLabel(4, 1) === 'kbit(千比特)', U.unitLabel(4, 1));
+  chk('unit data GiB(吉二进制字节)', U.unitLabel(4, 12) === 'GiB(吉二进制字节)', U.unitLabel(4, 12));
+  chk('unit data default 1024 MiB -> GB', JSON.stringify(U.unitDefaultState(4)) === JSON.stringify({ inIdx: 11, resIdx: 7, valStr: '1024' }), JSON.stringify(U.unitDefaultState(4)));
+  chk('unit 1024 MiB = 1.073741824 GB', U.unitSummary(4, 11, 7, 1024) === '1024 MiB(兆二进制字节) = 1.073741824 GB(吉字节)', U.unitSummary(4, 11, 7, 1024));
+  chk('unit 1 kbit = 125 B', U.unitFmt(U.unitConvert(4, 1, 4, 1)) === '125', U.unitFmt(U.unitConvert(4, 1, 4, 1)));
+  chk('unit 1 MiB = 8388608 bit', U.unitFmt(U.unitConvert(4, 11, 0, 1)) === '8388608', U.unitFmt(U.unitConvert(4, 11, 0, 1)));
+  chk('unit 1 KiB = 8192 bit', U.unitFmt(U.unitConvert(4, 10, 0, 1)) === '8192', U.unitFmt(U.unitConvert(4, 10, 0, 1)));
+  chk('unit length 22', U.unitCatNum(0) === 22, String(U.unitCatNum(0)));
+  chk('unit km label 千米/公里', U.unitLabel(0, 0) === 'km(千米/公里)', U.unitLabel(0, 0));
+  chk('unit 1 km = 1000 m', U.unitFmt(U.unitConvert(0, 0, 1, 1)) === '1000', U.unitFmt(U.unitConvert(0, 0, 1, 1)));
+  chk('unit 1 km = 100000 cm', U.unitFmt(U.unitConvert(0, 0, 6, 1)) === '100000', U.unitFmt(U.unitConvert(0, 0, 6, 1)));
+  chk('unit temp 0C = 273.15 K', U.unitFmt(U.unitConvert(6, 0, 1, 0)) === '273.15', U.unitFmt(U.unitConvert(6, 0, 1, 0)));
+  chk('unit temp 100C = 212 F', U.unitFmt(U.unitConvert(6, 0, 2, 100)) === '212', U.unitFmt(U.unitConvert(6, 0, 2, 100)));
+  chk('unit temp 32F = 273.15 K', U.unitFmt(U.unitConvert(6, 2, 1, 32)) === '273.15', U.unitFmt(U.unitConvert(6, 2, 1, 32)));
+  chk('unit temp -40F = -40C', U.unitFmt(U.unitConvert(6, 2, 0, -40)) === '-40', U.unitFmt(U.unitConvert(6, 2, 0, -40)));
+  chk('unit fmt integer', U.unitFmt(1073741824) === '1073741824', U.unitFmt(1073741824));
+  chk('unit fmt sci', U.unitFmt(9.5367431640625e-7) === '9.536743164e-7', U.unitFmt(9.5367431640625e-7));
+  chk('unit fmt big sci', U.unitFmt(1e12) === '1e12', U.unitFmt(1e12));
+  chk('unit fmt trim', U.unitFmt(0.0009765625) === '0.0009765625', U.unitFmt(0.0009765625));
+  chk('unit parse 1024', U.unitParseVal('1024').ok === true && U.unitParseVal('1024').value === 1024);
+  chk('unit parse -40', U.unitParseVal('-40').ok === true && U.unitParseVal('-40').value === -40);
+  chk('unit parse 1e3', U.unitParseVal('1e3').ok === true && U.unitParseVal('1e3').value === 1000);
+  chk('unit parse rejects abc', U.unitParseVal('abc').ok === false);
+  chk('unit parse rejects empty', U.unitParseVal('  ').ok === false);
+  chk('unit parse rejects expr', U.unitParseVal('1+2').ok === false);
+  // 光强类 22 项 + Carcel 中文名（与 VB6 断言同源）
+  chk('unit light 22 units', U.unitCatNum(34) === 22, String(U.unitCatNum(34)));
+  chk('unit Carcel(卡塞尔)', U.unitLabel(34, 15) === 'Carcel(卡塞尔)', U.unitLabel(34, 15));
+  chk('unit milliCarcel(毫卡塞尔)', U.unitLabel(34, 16) === 'milliCarcel(毫卡塞尔)', U.unitLabel(34, 16));
+  chk('unit Bougie Decimal(十进制烛光)', U.unitLabel(34, 18) === 'Bougie Decimal(十进制烛光)', U.unitLabel(34, 18));
+  chk('unit 1 cd = 0.1026694045 Carcel', U.unitFmt(U.unitConvert(34, 0, 15, 1)) === '0.1026694045', U.unitFmt(U.unitConvert(34, 0, 15, 1)));
+  chk('unit EMU resistance labeled', U.unitLabel(29, 11).includes('电磁单位电阻'), U.unitLabel(29, 11));
+  chk('unit attohenry aH(阿托亨利)', U.unitLabel(25, 16) === 'aH(阿托亨利)', U.unitLabel(25, 16));
+  // 步骤 / 验算文本
+  const steps = U.unitStepsText(4, 11, 7, 1024);
+  chk('unit steps has header', steps.includes('【单位换算】') && steps.includes('类别：数据存储') && steps.includes('输入：1024 MiB(兆二进制字节)') && steps.includes('结果：1.073741824 GB(吉字节)'));
+  chk('unit steps lists all 15', (steps.match(/ = /g) || []).length === 15, String((steps.match(/ = /g) || []).length));
+  chk('unit steps marks result', steps.includes('  √ GB(吉字节) = 1.073741824'));
+  const ver = U.unitVerifyText(4, 11, 7, 1024);
+  chk('unit verify reversible', ver.includes('【换算依据】') && ver.includes('【互逆验算】') && ver.includes('换算可逆，验算通过'));
+  chk('unit verify temp affine note', U.unitVerifyText(6, 0, 2, 100).includes('非线性换算（含零点偏移）'));
+  // 图标 DSL
+  chk('unit icons non-empty all', U.UNIT_CATS.every(c => c.icon && c.icon.length > 4));
+  // 单位标签统一“英文(中文)”（纯中文的市制/计数除外）
+  const noCn = [];
+  for (let c = 0; c < U.unitCatCount(); c++) {
+    for (let i = 0; i < U.unitCatNum(c); i++) {
+      const lb = U.unitLabel(c, i);
+      if (!/[\u4e00-\u9fff]/.test(lb)) noCn.push(lb);
+    }
+  }
+  chk('unit all labels carry Chinese', noCn.length === 0, noCn.join(','));
+}
+
+console.log('== 6.7 鞋码换算（第 39 类（0 基 38）/ 11 项，与 VB6 modShoe.bas 同规则） ==');
+{
+  chk('shoe cat 11 units default', U.unitShoeCat() === 38 && U.unitCatNum(38) === 11 && JSON.stringify(U.unitDefaultState(38)) === JSON.stringify({ inIdx: 0, resIdx: 1, valStr: '265' }), JSON.stringify(U.unitDefaultState(38)));
+  chk('shoe labels', U.unitLabel(38, 0) === '脚长(mm)(Mondopoint)' && U.unitLabel(38, 3) === '英码童款(UK Kids)' && U.unitLabel(38, 10) === '中国“码”');
+  const vals = (F, idx) => idx.map(i => SH.shoeOutText(i, F)).join('|');
+  chk('shoe 265 values', vals(265, [0,1,2,3,4,5,6,7,8,9,10]) === '265|43|8.5|—|9.5|11|—|27.5|275|275|43', vals(265, [0,1,2,3,4,5,6,7,8,9,10]));
+  chk('shoe 220 values', vals(220, [1,2,3,4,5,6,7,8,10]) === '36|3|3 Y|4|5.5|4 Y|22|220|34', vals(220, [1,2,3,4,5,6,7,8,10]));
+  chk('shoe 320 values', vals(320, [1,2,4,5,7,8,10]) === '51.5|15|16|17.5|34|340|54', vals(320, [1,2,4,5,7,8,10]));
+  chk('shoe 265 formulas', [1,2,3,4,5,6,7,8,9,10].map(i => SH.shoeFormulaText(i, 265)).join('|') === '公式 41.75|公式 8.30|公式 21.30|公式 9.30|公式 10.80|公式 21.55|JIS 脚长 26.50|公式 272.99|GB/T 脚长 265|公式 43.00', [1,2,3,4,5,6,7,8,9,10].map(i => SH.shoeFormulaText(i, 265)).join('|'));
+  chk('shoe EU43 inverse', SH.shoeFootFrom(1, 43) === 266 && SH.shoeOutText(4, 266) === '9.5' && SH.shoeOutText(2, 266) === '8.5' && SH.shoeOutText(5, 266) === '11' && SH.shoeOutText(7, 266) === '27.5');
+  chk('shoe USM95 inverse', SH.shoeFootFrom(4, 9.5) === 267 && SH.shoeOutText(1, 267) === '43');
+  chk('shoe CN43 inverse', SH.shoeFootFrom(10, 43) === 265 && SH.shoeOutText(1, 265) === '43');
+  chk('shoe JP275 inverse', SH.shoeFootFrom(7, 27.5) === 267 && SH.shoeOutText(1, 267) === '43');
+  chk('shoe US kids 4C', SH.shoeFootFrom(6, 4) === 116 && SH.shoeOutText(6, 116) === '4 C' && SH.shoeOutText(4, 116) === '—');
+  chk('shoe invalid rejected', !SH.shoeInputValid(0, 50) && !SH.shoeInputValid(4, -1) && !SH.shoeInputValid(6, 20));
+  chk('shoe convert API', SH.shoeConvert(0, 1, 265) === 43 && SH.shoeConvert(1, 4, 43) === 9.5, String(SH.shoeConvert(0, 1, 265)) + '/' + String(SH.shoeConvert(1, 4, 43)));
+  chk('shoe summary', SH.shoeSummary(0, 1, 265) === '265 脚长(mm)(Mondopoint) = 43 欧码(EU)', SH.shoeSummary(0, 1, 265));
+  const ssteps = SH.shoeStepsText(0, 1, 265);
+  chk('shoe steps content', ssteps.includes('【换算口径】') && ssteps.includes('英码童款(UK Kids) = —（无对应尺码）') && ssteps.includes('√ 欧码(EU) = 43'), ssteps.slice(0, 80));
+  const sver = SH.shoeVerifyText(0, 1, 265);
+  chk('shoe verify content', sver.includes('【互逆验算】') && sver.includes('换算可逆，验算通过') && !sver.includes('教科书公式值'), '');
+  chk('shoe graph row', SH.shoeGraphRow(265) === 9 && SH.shoeGraphRow(220) === 0 && SH.shoeGraphRow(320) === 20, `${SH.shoeGraphRow(265)}/${SH.shoeGraphRow(220)}/${SH.shoeGraphRow(320)}`);
+}
+
 console.log('== 7. 函数图像视野与资产 ==');
 {
   chk('niceStep 20/8', niceStep(20, 8) === 5, String(niceStep(20, 8)));
@@ -544,9 +636,9 @@ console.log('== 7. 函数图像视野与资产 ==');
   chk('sw cached assets exist', swOk, assets.join(','));
   chk('sw has install/activate/fetch', sw.includes("addEventListener('install'") && sw.includes("addEventListener('activate'") && sw.includes("addEventListener('fetch'"));
   // 缓存治理：入口与模块导入带 ?v= 版本参数，SW 网络优先且绕过 HTTP 缓存
-  chk('html versioned app.js/css', html.includes('js/app.js?v=1.5') && html.includes('css/app.css?v=1.5'));
-  chk('brand-ver v1.5', html.includes('brand-ver">v1.5 · 2026-12-22'));
-  chk('sw cache v5 + no-store', sw.includes("equation-solver-v5") && sw.includes("cache: 'no-store'") && sw.includes('ignoreSearch: true'));
+  chk('html versioned app.js/css', html.includes('js/app.js?v=1.7') && html.includes('css/app.css?v=1.7'));
+  chk('brand-ver v1.7', html.includes('brand-ver">v1.7 · 2026-12-23'));
+  chk('sw cache v7 + no-store', sw.includes("equation-solver-v7") && sw.includes("js/units.js") && sw.includes("js/shoe.js") && sw.includes("cache: 'no-store'") && sw.includes('ignoreSearch: true'));
   const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
   let impOk = true, impBad = [];
   for (const f of jsFiles) {

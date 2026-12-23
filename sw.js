@@ -1,5 +1,5 @@
 // 离线缓存 Service Worker
-const CACHE = 'equation-solver-v5';
+const CACHE = 'equation-solver-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,8 @@ const ASSETS = [
   './js/expr.js',
   './js/solve.js',
   './js/triangle.js',
+  './js/units.js',
+  './js/shoe.js',
   './js/preview.js',
   './js/graph.js',
   './js/app.js',

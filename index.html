@@ -8,13 +8,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="方程求解">
   <meta name="theme-color" content="#f5eee6">
-  <meta name="description" content="仿 numberempire 的分步方程求解器：支持方程、不等式、反三角函数与角度换算、立方根、三角形计算、2D 公式预览与函数图像。离线可用，可添加到 iPad 主屏幕。">
+  <meta name="description" content="仿 numberempire 的分步方程求解器：支持方程、不等式、反三角函数与角度换算、立方根、三角形计算、单位换算（39 类 677 个单位，含鞋码换算）、2D 公式预览与函数图像。离线可用，可添加到 iPad 主屏幕。">
   <title>方程求解 - 分步求解器</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-  <link rel="stylesheet" href="css/app.css?v=1.5">
+  <link rel="stylesheet" href="css/app.css?v=1.7">
 </head>
 <body>
   <div class="app-shell">
@@ -22,8 +22,8 @@
       <div class="brand">
         <img class="brand-icon" src="icons/icon-192.png" alt="" width="46" height="46">
         <div class="brand-text">
-          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.5 · 2026-12-22</span></h1>
-          <p>输入方程、不等式、表达式或三角形已知量，查看 2D 预览、解题步骤、验算与图像</p>
+          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.7 · 2026-12-23</span></h1>
+          <p>输入方程、不等式、表达式或三角形已知量，或切换「单位换算」，查看 2D 预览、解题步骤、验算与图像</p>
         </div>
       </div>
       <div class="header-badges" aria-hidden="true">
@@ -67,6 +67,7 @@
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="3">符号</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="4">反三角函数</button>
             <button type="button" class="tab" role="tab" aria-selected="false" data-tab="5">三角形计算</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-tab="6">单位换算</button>
           </div>
           <div id="keypadGrid" class="keypad-grid" role="group" aria-label="小键盘"></div>
           <div class="actions-row" role="group" aria-label="光标与编辑">
@@ -91,6 +92,40 @@
             <div class="tri-canvas-wrap" id="triCanvasWrap">
               <canvas id="triCanvas" aria-label="三角形实时图"></canvas>
             </div>
+          </div>
+
+          <!-- 单位换算：第 7 页签，覆盖小键盘区（与三角形实时图同区） -->
+          <div id="unitLive" class="unit-live hidden" aria-label="单位换算">
+            <div class="unit-catbar">
+              <button type="button" id="unitPrev" class="uc-nav" aria-label="上一页类别">‹</button>
+              <div id="unitChips" class="uc-chips" role="tablist" aria-label="单位类别"></div>
+              <button type="button" id="unitNext" class="uc-nav" aria-label="下一页类别">›</button>
+              <span id="unitTotal" class="uc-total">共 39 类</span>
+            </div>
+            <div class="unit-top">
+              <div class="unit-grp">
+                <span class="unit-inlbl">输入</span>
+                <input id="unitVal" class="unit-val" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="输入数值">
+                <span id="unitInUnit" class="unit-inunit"></span>
+              </div>
+              <div class="unit-grp">
+                <button type="button" id="unitSwap" class="unit-swap" aria-label="交换输入与结果单位">←→</button>
+                <span class="unit-reslbl">结果</span>
+                <span id="unitResVal" class="unit-resval"></span>
+                <span id="unitResUnit" class="unit-resunit"></span>
+              </div>
+            </div>
+            <div class="unit-body">
+              <div class="unit-left">
+                <div class="unit-col-head"><span>输入单位</span><em>点击选择</em></div>
+                <div id="unitInList" class="unit-list" role="listbox" aria-label="输入单位"></div>
+              </div>
+              <div class="unit-right">
+                <div class="unit-col-head"><span>全部单位换算结果（一次显示全部）</span></div>
+                <div id="unitGridWrap" class="unit-grid-wrap"><div id="unitGrid" class="unit-grid"></div></div>
+              </div>
+            </div>
+            <div class="unit-hint">数值可直接键入 · 点击左侧选输入单位 · 点击右侧任一行设为结果单位 · 点【图表显示】看全部单位大图</div>
           </div>
         </div>
 
@@ -189,6 +224,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=1.5"></script>
+  <script type="module" src="js/app.js?v=1.7"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-// 六组小键盘定义与中文说明（可由 Node 测试直接导入）
+// 七组小键盘定义与中文说明（可由 Node 测试直接导入）
 export const KIND_NUM = 'num';
 export const KIND_OP = 'op';
 export const KIND_VAR = 'var';
@@ -198,6 +198,9 @@ export function buildKeyDefs() {
   t[22] = makeKey('×', '*', 0, KIND_OP, '× 乘号', '乘法；点击插入 *');
   t[23] = makeKey('÷', '/', 0, KIND_OP, '÷ 除号', '除法；点击插入 /');
   tabs.push(t);
+
+  // 单位换算（第 7 页签）：面板覆盖小键盘区，键位沿用 123 页，便于收起面板后仍可用
+  tabs.push(tabs[0].map(k => ({ ...k })));
   return tabs;
 }
 

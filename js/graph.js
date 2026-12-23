@@ -1,5 +1,7 @@
 // 函数图像：网格、坐标轴、刻度、曲线、根标记；滚轮/双指缩放、拖动平移、复位
-import { fmtNum } from './expr.js?v=1.5';
+import { fmtNum } from './expr.js?v=1.7';
+import { unitCatNum, unitCatName, unitLabel, unitConvert, unitFmt, unitSummary, unitShoeCat } from './units.js?v=1.7';
+import { shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText, shoeSummary, shoeGraphRow } from './shoe.js?v=1.7';
 
 const COL = {
   bg: '#ffffff',
@@ -31,6 +33,9 @@ export function niceStep(range, target = 8) {
 }
 
 export function computeDefaultView(graphData) {
+  if (graphData.kind === 'unit') {
+    return { xmin: -1, xmax: 1, ymin: -1, ymax: 1 };
+  }
   if (graphData.kind === 'angle') {
     return { xmin: -1.6, xmax: 1.6, ymin: -1.6, ymax: 1.6 };
   }
@@ -263,6 +268,18 @@ export class GraphController {
       const deg = data.angleRad * 180 / Math.PI;
       bits.push(`角度图：${data.formula || ''} = ${fmtNum(data.angleRad)} rad = ${fmtNum(deg)}°`);
       bits.push('蓝线为角的终边，橙色弧为旋转方向');
+    } else if (data.kind === 'unit') {
+      const u = data.unit || {};
+      const cat = u.cat | 0;
+      if (cat === unitShoeCat()) {
+        bits.push('单位换算 · 鞋码换算');
+        bits.push(shoeSummary(u.inIdx | 0, u.resIdx | 0, u.value));
+        bits.push('门店尺码（Nike、adidas、Brannock）· 灰字 = 教科书公式值');
+      } else {
+        bits.push(`单位换算 · ${unitCatName(cat)}`);
+        bits.push(unitSummary(cat, u.inIdx | 0, u.resIdx | 0, u.value));
+        bits.push(`共 ${unitCatNum(cat)} 个单位 · 一次显示全部 · 浅蓝行 = 当前结果单位`);
+      }
     } else if (data.kind === 'triangle') {
       const tri = data.tri || {};
       bits.push(`三角形：已知 ${tri.knownText || ''}（${tri.typeText || ''}）`);
@@ -288,7 +305,7 @@ export class GraphController {
         this.unitBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
       }
     }
-    const flat = !!d && (d.kind === 'triangle' || d.kind === 'angle');
+    const flat = !!d && (d.kind === 'triangle' || d.kind === 'angle' || d.kind === 'unit');
     if (this.gridBtn) this.gridBtn.disabled = flat;
     if (this.rootsBtn) this.rootsBtn.disabled = flat;
   }
@@ -478,6 +495,10 @@ export class GraphController {
     }
     if (data.kind === 'angle') {
       this.drawAngleScene(ctx, cssW, cssH, view, m, plotW, plotH, X, Y, data);
+      return;
+    }
+    if (data.kind === 'unit') {
+      this.drawUnitScene(ctx, cssW, cssH, data);
       return;
     }
 
@@ -728,6 +749,257 @@ export class GraphController {
     ctx.lineWidth = 1;
     ctx.strokeRect(m.l + 0.5, m.t + 0.5, plotW - 1, plotH - 1);
   }
+  // 单位换算大图（kind='unit'）：标题 + 摘要 + 全单位 1–3 列大表（与 VB6 frmGraph kind=5 同版式）
+  drawUnitScene(ctx, cssW, cssH, data) {
+    const FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+    const MONO = 'Consolas, ui-monospace, "SF Mono", monospace';
+    const u = data.unit || {};
+    const cat = u.cat | 0;
+    const n = unitCatNum(cat);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cssW, cssH);
+    if (cat === unitShoeCat()) {
+      this.drawShoeScene(ctx, cssW, cssH, data);
+      return;
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const centerMsg = (msg, sub) => {
+      ctx.fillStyle = '#464646';
+      ctx.font = `bold 18px ${FONT}`;
+      ctx.fillText(msg, cssW / 2, cssH / 2 - 12);
+      if (sub) { ctx.fillStyle = '#7c7167'; ctx.font = `13px ${FONT}`; ctx.fillText(sub, cssW / 2, cssH / 2 + 16); }
+    };
+    if (!(n > 0)) { centerMsg('暂无单位换算数据'); return; }
+    if (!Number.isFinite(u.value)) { centerMsg('请输入有效的数值', '再点【图表显示】查看该类别全部单位换算表'); return; }
+    const inIdx = u.inIdx | 0, resIdx = u.resIdx | 0, val = u.value;
+    // 顶部标题带（居中）
+    ctx.fillStyle = '#464646';
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillText('单位换算 · ' + unitCatName(cat), cssW / 2, 30);
+    ctx.fillStyle = '#1e6fc4';
+    ctx.font = `bold 14px ${FONT}`;
+    ctx.fillText(unitSummary(cat, inIdx, resIdx, val), cssW / 2, 59);
+    ctx.fillStyle = '#8a7a6c';
+    ctx.font = `11.5px ${FONT}`;
+    ctx.fillText(`共 ${n} 个单位 · 一次显示全部 · 浅蓝行 = 当前结果单位`, cssW / 2, 82);
+
+    // 列数：<=14 → 1 列；<=28 → 2 列；其余 3 列
+    const cols = n <= 14 ? 1 : (n <= 28 ? 2 : 3);
+    const rows = Math.ceil(n / cols);
+    const gridL = Math.min(70, cssW * 0.08), gridR = cssW - gridL;
+    const gridT = 100, gridB = cssH - 14;
+    const cellW = (gridR - gridL) / cols;
+    let rowH = (gridB - gridT) / rows;
+    if (rowH > 42) rowH = 42;
+    const totalH = rowH * rows;
+    const top = gridT + ((gridB - gridT) - totalH) / 2;
+    // 列间淡灰分隔线
+    ctx.strokeStyle = '#e4dcd5';
+    ctx.lineWidth = 1;
+    for (let c = 1; c < cols; c++) {
+      const px = Math.round(gridL + c * cellW) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(px, top);
+      ctx.lineTo(px, top + totalH);
+      ctx.stroke();
+    }
+    const rr = (x, y, w, h, r) => {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    };
+    const cellH = Math.max(18, rowH - 4);
+    const fs = Math.max(11, Math.min(13.5, cellH * 0.52));
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const i = c * rows + r;
+        if (i >= n) continue;
+        const x = gridL + c * cellW, y = top + r * rowH + 2;
+        const sel = i === resIdx;
+        if (sel) {
+          ctx.fillStyle = '#eaf4fe';
+          rr(x + 5, y, cellW - 14, cellH, 6); ctx.fill();
+          ctx.strokeStyle = '#2e9be6'; ctx.lineWidth = 1.5;
+          rr(x + 5, y, cellW - 14, cellH, 6); ctx.stroke();
+        } else if (r % 2 === 1) {
+          ctx.fillStyle = '#fbf9f7';
+          rr(x + 5, y, cellW - 14, cellH, 6); ctx.fill();
+        }
+        const vs = unitFmt(unitConvert(cat, inIdx, i, val));
+        const vtxt = sel ? '√ ' + vs : vs;
+        const vx = x + cellW - 24;
+        ctx.font = `${sel ? 'bold ' : ''}${fs}px ${MONO}`;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = sel ? '#1e6fc4' : '#2e2823';
+        // 数值超宽时略缩字号（极端指数值）
+        let vfs = fs;
+        while (vfs > 9 && ctx.measureText(vtxt).width > cellW * 0.5) {
+          vfs -= 0.5;
+          ctx.font = `${sel ? 'bold ' : ''}${vfs}px ${MONO}`;
+        }
+        ctx.fillText(vtxt, vx, y + cellH / 2);
+        const vw = ctx.measureText(vtxt).width;
+        let nm = unitLabel(cat, i);
+        const maxW = Math.max(24, (vx - vw - 12) - (x + 16));
+        ctx.font = `${sel ? 'bold ' : ''}${fs}px ${FONT}`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = sel ? '#1e6fc4' : '#5a4c40';
+        if (ctx.measureText(nm).width > maxW) {
+          while (nm.length > 1 && ctx.measureText(nm + '…').width > maxW) nm = nm.slice(0, -1);
+          nm += '…';
+        }
+        ctx.fillText(nm, x + 16, y + cellH / 2);
+      }
+    }
+  }
+
+  // 鞋码换算大图（kind='unit' 且类别为鞋码换算）：11 项紧凑对照 + 脚长 220-320 mm 每 5 mm 一档对照表
+  // 以 772×517 虚拟版式等比缩放居中绘制，随画布大小自适应
+  drawShoeScene(ctx, cssW, cssH, data) {
+    const FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+    const MONO = 'Consolas, ui-monospace, "SF Mono", monospace';
+    const u = data.unit || {};
+    const inIdx = u.inIdx | 0, resIdx = u.resIdx | 0;
+    const cat = unitShoeCat();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const centerMsg = (msg, sub) => {
+      ctx.fillStyle = '#464646';
+      ctx.font = `bold 18px ${FONT}`;
+      ctx.fillText(msg, cssW / 2, cssH / 2 - 12);
+      if (sub) { ctx.fillStyle = '#7c7167'; ctx.font = `13px ${FONT}`; ctx.fillText(sub, cssW / 2, cssH / 2 + 16); }
+    };
+    const Fmm = shoeFootFrom(inIdx, u.value);
+    if (!(Fmm >= 0)) { centerMsg('请输入有效的鞋码/脚长', '再点【图表显示】查看鞋码对照表'); return; }
+    if (!shoeOutValid(resIdx, Fmm)) { centerMsg('当前结果单位在该脚长下无对应尺码', '请选择有数值的行后再查看鞋码表'); return; }
+    const VW = 772, VH = 517;
+    const K = Math.min(cssW / VW, cssH / VH);
+    const ox = (cssW - VW * K) / 2, oy = (cssH - VH * K) / 2;
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(K, K);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const rr = (x, y, w, h, r) => {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    };
+    const gL = 14, gR = VW - 14;
+    // ---- 顶部标题 3 行 ----
+    ctx.fillStyle = '#464646';
+    ctx.font = `bold 16px ${FONT}`;
+    ctx.fillText('单位换算 · 鞋码换算', VW / 2, 12);
+    ctx.fillStyle = '#1e6fc4';
+    ctx.font = `bold 12px ${FONT}`;
+    ctx.fillText(shoeSummary(inIdx, resIdx, u.value), VW / 2, 30);
+    ctx.fillStyle = '#7c5cbf';
+    ctx.font = `bold 9.5px ${FONT}`;
+    ctx.fillText('口径：门店尺码（Nike、adidas、Brannock 常见码，四舍五入到最近半码）· 灰字 = 教科书公式值', VW / 2, 46);
+    // ---- 上部：11 项紧凑对照（2 列 × 6 行，列优先） ----
+    const tT = 57, tRowH = 14.3, cols = 2, rows = 6;
+    const cellW = (gR - gL) / cols;
+    for (let c = 1; c < cols; c++) {
+      const px = Math.round(gL + c * cellW) + 0.5;
+      ctx.strokeStyle = '#e4dcd5'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(px, tT); ctx.lineTo(px, tT + tRowH * rows); ctx.stroke();
+    }
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const i = c * rows + r;
+        if (i >= 11) continue;
+        const x = gL + c * cellW, y = tT + r * tRowH;
+        const sel = i === resIdx;
+        const valid = shoeOutValid(i, Fmm);
+        if (sel) {
+          ctx.fillStyle = '#eaf4fe';
+          rr(x + 2, y + 1, cellW - 8, tRowH - 2, 3); ctx.fill();
+          ctx.strokeStyle = '#2e9be6'; ctx.lineWidth = 1.2;
+          rr(x + 2, y + 1, cellW - 8, tRowH - 2, 3); ctx.stroke();
+        }
+        const vt = (sel ? '√ ' : '') + (valid ? shoeOutText(i, Fmm) : '—');
+        const ft = shoeFormulaText(i, Fmm);
+        ctx.font = '8.5px ' + FONT;
+        const fw = ft ? ctx.measureText(ft).width : 0;
+        ctx.font = (sel ? 'bold ' : '') + '10.5px ' + FONT;
+        const vw = ctx.measureText(vt).width;
+        const right = x + cellW - 8;
+        if (ft) {
+          ctx.font = '8.5px ' + FONT;
+          ctx.textAlign = 'right';
+          ctx.fillStyle = sel ? '#6c9cc4' : (valid ? '#9a8e84' : '#c0b4a9');
+          ctx.fillText(ft, right, y + tRowH / 2);
+        }
+        ctx.font = (sel ? 'bold ' : '') + '10.5px ' + FONT;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = sel ? '#1e6fc4' : (valid ? '#3b291e' : '#c0b4a9');
+        ctx.fillText(vt, right - fw - (ft ? 4 : 0), y + tRowH / 2);
+        let nm = unitLabel(cat, i);
+        const maxW = Math.max(30, right - fw - (ft ? 4 : 0) - vw - 6 - (x + 6));
+        ctx.font = (sel ? 'bold ' : '') + '10px ' + FONT;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = sel ? '#1e6fc4' : (valid ? '#5a4c41' : '#c0b4a9');
+        if (ctx.measureText(nm).width > maxW) {
+          while (nm.length > 1 && ctx.measureText(nm + '…').width > maxW) nm = nm.slice(0, -1);
+          nm += '…';
+        }
+        ctx.fillText(nm, x + 6, y + tRowH / 2);
+      }
+    }
+    // ---- 下部：尺码对照表（脚长 220-320 mm 每 5 mm 一档，当前行高亮） ----
+    const secY = tT + tRowH * rows + 5;
+    ctx.fillStyle = '#464646';
+    ctx.font = `bold 10.5px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('尺码对照表（脚长每 5 mm 一档，当前脚长 ' + shoeOutText(0, Fmm) + ' mm 行高亮）', gL + 2, secY);
+    const colsTxt = ['脚长(mm)', '日码(cm)', '欧码', '英码', '美码男款', '美码女款', '美码童款', '中国“码”'];
+    const cw = (gR - gL) / 8;
+    const hdrY = secY + 15;
+    ctx.fillStyle = '#7c7167';
+    ctx.font = `bold 8.5px ${FONT}`;
+    ctx.textAlign = 'center';
+    for (let ci = 0; ci < 8; ci++) ctx.fillText(colsTxt[ci], gL + ci * cw + cw / 2, hdrY);
+    ctx.strokeStyle = '#d9cfc7'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(gL, hdrY + 7.5); ctx.lineTo(gR, hdrY + 7.5); ctx.stroke();
+    const bodyT = hdrY + 9;
+    const bodyB = VH - 19;
+    const rowH = (bodyB - bodyT) / 21;
+    const curRow = shoeGraphRow(Fmm);
+    for (let k = 0; k < 21; k++) {
+      const F = 220 + k * 5;
+      const y = bodyT + k * rowH;
+      if (k === curRow) {
+        ctx.fillStyle = '#eaf4fe';
+        ctx.fillRect(gL, y, gR - gL, rowH);
+      } else if (k % 2 === 1) {
+        ctx.fillStyle = '#fbf9f7';
+        ctx.fillRect(gL, y, gR - gL, rowH);
+      }
+      const vals = [
+        shoeOutText(0, F), shoeOutText(7, F), shoeOutText(1, F), shoeOutText(2, F),
+        shoeOutText(4, F), shoeOutText(5, F), shoeOutText(6, F), shoeOutText(10, F)
+      ];
+      ctx.font = (k === curRow ? 'bold ' : '') + '9.5px ' + MONO;
+      ctx.fillStyle = k === curRow ? '#1e6fc4' : '#4a4036';
+      ctx.textAlign = 'center';
+      for (let ci = 0; ci < 8; ci++) ctx.fillText(vals[ci], gL + ci * cw + cw / 2, y + rowH / 2);
+    }
+    ctx.fillStyle = '#8b8178';
+    ctx.font = `8.5px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('C = 儿童码 · Y = 青少年码（数字同男款）· 门店尺码以 Nike / adidas / Brannock 常见码为准', VW / 2, VH - 10);
+    ctx.restore();
+  }
+
   drawTriangleScene(ctx, cssW, cssH, view, m, plotW, plotH, X, Y) {
     const data = this.data;
     const tri = data.tri || {};

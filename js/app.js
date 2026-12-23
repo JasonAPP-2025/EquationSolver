@@ -1,10 +1,18 @@
 // 界面交互：小键盘、2D 预览、求解结果、提示卡片、复制、函数图像
-import { solveRequest } from './solve.js?v=1.5';
-import { renderPreview, renderKeyIcon } from './preview.js?v=1.5';
-import { GraphController } from './graph.js?v=1.5';
-import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.5';
-import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.5';
-import { parseTriInput, triSolveRequest } from './triangle.js?v=1.5';
+import { solveRequest } from './solve.js?v=1.7';
+import { renderPreview, renderKeyIcon } from './preview.js?v=1.7';
+import { GraphController } from './graph.js?v=1.7';
+import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.7';
+import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.7';
+import { parseTriInput, triSolveRequest } from './triangle.js?v=1.7';
+import {
+  unitCatCount, unitCatName, unitCatRgb, unitCatNum, unitLabel, unitDefaultState, unitShoeCat,
+  unitConvert, unitFmt, unitParseVal, unitSummary, unitStepsText, unitVerifyText, drawUnitIcon, UNIT_CATS
+} from './units.js?v=1.7';
+import {
+  shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText,
+  shoeSummary, shoeStepsText, shoeVerifyText
+} from './shoe.js?v=1.7';
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,7 +34,9 @@ const state = {
   triHidden: false,
   triHiddenRaw: '',
   triSol: 1,
-  triData: null
+  triData: null,
+  // 单位换算（第 7 页签）
+  unit: { on: false, inited: false, cat: 0, inIdx: 0, resIdx: 0, valStr: '1', cols: 1, rows: 1, visRows: 1 }
 };
 
 let graphCtl = null;
@@ -44,6 +54,7 @@ function init() {
   bindResultButtons();
   initGraph();
   bindTriLive();
+  bindUnitLive();
   updatePreview();
   registerSW();
   observeResize();
@@ -54,19 +65,28 @@ function buildTabs() {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.tab);
       if (idx === state.activeTab) return;
-      state.activeTab = idx;
-      document.querySelectorAll('.tab').forEach(b => {
-        const on = Number(b.dataset.tab) === idx;
-        b.classList.toggle('active', on);
-        b.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-      hideTip();
-      if (idx !== 5) { state.triHidden = true; state.triHiddenRaw = $('formula').value.trim(); }
-      else { state.triHidden = false; state.triHiddenRaw = ''; }
-      renderKeypad();
-      refreshTriLive();
+      setActiveTab(idx);
     });
   });
+}
+
+// 切换页签：三角形实时图(5) 与单位换算(6) 互斥，各自覆盖小键盘区
+function setActiveTab(idx) {
+  const prev = state.activeTab;
+  state.activeTab = idx;
+  document.querySelectorAll('.tab').forEach(b => {
+    const on = Number(b.dataset.tab) === idx;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  hideTip();
+  if (idx === 5) { state.triHidden = false; state.triHiddenRaw = ''; }
+  else if (prev === 5) { state.triHidden = true; state.triHiddenRaw = $('formula').value.trim(); }
+  if (idx === 6) showUnitPanel();
+  else if (state.unit.on) hideUnitPanel();
+  renderKeypad();
+  refreshTriLive();
+  updatePreview();
 }
 
 function renderKeypad() {
@@ -299,7 +319,8 @@ function updatePreview() {
     const rawNow = $('formula').value.trim();
     const triParsed = parseTriInput(rawNow);
     if (cv) {
-      if (triParsed) drawTriPreviewText(cv, rawNow, triParsed);
+      if (state.unit.on) drawUnitPreviewText(cv);
+      else if (triParsed) drawTriPreviewText(cv, rawNow, triParsed);
       else renderPreview(cv, rawNow);
     }
     refreshTriLive();
@@ -311,6 +332,7 @@ function observeResize() {
     const ro = new ResizeObserver(() => {
       updatePreview();
       drawKeyIcons();
+      if (state.unit.on) renderUnitPanel();
     });
     const pf = document.querySelector('.preview-frame');
     if (pf) ro.observe(pf);
@@ -318,7 +340,11 @@ function observeResize() {
     if (grid) ro.observe(grid);
   }
   window.addEventListener('orientationchange', () => {
-    setTimeout(() => { updatePreview(); drawKeyIcons(); if (graphCtl && graphCtl.isOpen()) graphCtl.draw(); }, 180);
+    setTimeout(() => {
+      updatePreview(); drawKeyIcons();
+      if (state.unit.on) renderUnitPanel();
+      if (graphCtl && graphCtl.isOpen()) graphCtl.draw();
+    }, 180);
   });
 }
 
@@ -326,6 +352,7 @@ function observeResize() {
 function bindExamples() {
   document.querySelectorAll('#exampleChips .chip').forEach(chip => {
     chip.addEventListener('click', () => {
+      if (state.activeTab === 6) setActiveTab(0);
       $('formula').value = chip.dataset.formula || '';
       $('vars').value = chip.dataset.vars || 'x';
       updatePreview();
@@ -350,9 +377,7 @@ function renderSummary(el, text) {
 
 function runSolve() {
   hideTip();
-  const formula = $('formula').value;
-  const vars = $('vars').value;
-  const res = solveRequest(formula, vars);
+  const res = state.unit.on ? unitSolve() : solveRequest($('formula').value, $('vars').value);
   state.result = res;
   const card = $('summaryCard');
   const sumEl = $('summary');
@@ -368,6 +393,7 @@ function runSolve() {
   } else {
     card.classList.add('is-ok');
     if (res.kind === 'calc') stateTxt = '计算完成';
+    else if (res.kind === 'unit') stateTxt = '换算完成';
     else if (res.kind === 'triangle') stateTxt = '三角形的解';
     else if (res.kind === 'inequality') stateTxt = '解集';
     else if (res.kind === 'identity') stateTxt = '恒等式';
@@ -379,8 +405,8 @@ function runSolve() {
   }
   stateEl.textContent = stateTxt;
   const btnGraph = $('btnGraph');
-  btnGraph.disabled = false;
-  const canGraph = !!(res.graph && (typeof res.graph.evalY === 'function' || res.graph.kind === 'triangle' || res.graph.kind === 'angle' || res.graph.kind === 'inequality'));
+  btnGraph.disabled = (res.kind === 'unit_error');
+  const canGraph = !!(res.graph && (typeof res.graph.evalY === 'function' || res.graph.kind === 'triangle' || res.graph.kind === 'angle' || res.graph.kind === 'inequality' || res.graph.kind === 'unit'));
   if (canGraph) btnGraph.classList.add('has-graph');
   else btnGraph.classList.remove('has-graph');
   btnGraph.textContent = '图表显示';
@@ -406,7 +432,7 @@ function bindResultButtons() {
     const res = state.result;
     if (!res) { showToast('请先输入方程并求解'); return; }
     const g = res.graph;
-    if (g && (typeof g.evalY === 'function' || g.kind === 'triangle' || g.kind === 'angle' || g.kind === 'inequality')) {
+    if (g && (typeof g.evalY === 'function' || g.kind === 'triangle' || g.kind === 'angle' || g.kind === 'inequality' || g.kind === 'unit')) {
       graphCtl.open(g);
     } else {
       let reason = '当前内容暂不支持函数图像：仅支持单变量方程、可代入常数的方程、单变量不等式与算术表达式。';
@@ -511,16 +537,15 @@ window.__eqApp = {
   runSolve,
   getResult: () => state.result,
   getTri: () => state.triData,
-  setTab: (idx) => {
-    document.querySelectorAll('.tab').forEach(b => {
-      const on = Number(b.dataset.tab) === idx;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
-    state.activeTab = idx;
-    renderKeypad();
-    refreshTriLive();
-  },
+  getUnit: () => ({
+    on: state.unit.on, cat: state.unit.cat, inIdx: state.unit.inIdx, resIdx: state.unit.resIdx,
+    valStr: state.unit.valStr, cols: state.unit.cols, rows: state.unit.rows, visRows: state.unit.visRows
+  }),
+  setUnitCat: (c) => { unitApplyCat(c); },
+  setUnitIn: (i) => { state.unit.inIdx = i; renderUnitPanel(); refreshUnitResult(); updatePreview(); },
+  setUnitRes: (i) => { state.unit.resIdx = i; renderUnitPanel(); refreshUnitResult(); updatePreview(); },
+  setUnitVal: (s) => { $('unitVal').value = s; state.unit.valStr = s; renderUnitPanel(); updatePreview(); },
+  setTab: (idx) => setActiveTab(idx),
   setFormula: (f, v = 'x') => { $('formula').value = f; $('vars').value = v; updatePreview(); },
   updatePreview,
   buildKeyDefs
@@ -556,6 +581,15 @@ function hideTriPanel() {
 function refreshTriLive() {
   const box = $('triLive');
   if (!box) return;
+  if (state.unit.on) {
+    // 单位换算模式下三角形实时图必须保持收起（不能用 hideTriPanel，它会恢复小键盘）
+    state.triData = null;
+    const tb = $('triLive');
+    if (tb) tb.classList.add('hidden');
+    const kb = document.querySelector('.keypad-box');
+    if (kb) kb.classList.remove('tri-mode');
+    return;
+  }
   const raw = $('formula').value.trim();
   const parsed = parseTriInput(raw);
   if (parsed && state.triHidden && state.triHiddenRaw !== raw) {
@@ -779,6 +813,47 @@ function fmtNumLocal(x, dec = 4) {
   return s === '-0' ? '0' : s;
 }
 function drawTriPreviewText(cv, raw, parsed) {
+  const res = triSolveRequest(raw, parsed);
+  let text;
+  let color = '#5a4a3a';
+  if (res.ok) {
+    const first = (res.steps || '').split('\n')[0].replace('【已知】', '');
+    text = '△ ' + first;
+  } else {
+    text = '△ ' + (res.summary || '无法求解').replace(/^无法求解：/, '无法求解：');
+    color = '#b4532a';
+  }
+  drawPreviewLine(cv, text, color);
+}
+
+// 单位换算模式的预览行：单位换算 · 类别 · 1024 MiB(兆二进制字节) = 1.073741824 GB(吉字节)
+function drawUnitPreviewText(cv) {
+  const u = state.unit;
+  const parsed = unitParseVal(u.valStr);
+  const isShoe = u.cat === unitShoeCat();
+  let text, color = '#236c73';
+  if (isShoe) {
+    const F = parsed.ok ? shoeFootFrom(u.inIdx, parsed.value) : -1;
+    if (!parsed.ok) {
+      text = '单位换算 · 鞋码换算 · 请输入有效数值'; color = '#b4532a';
+    } else if (F < 0) {
+      text = '单位换算 · 鞋码换算 · 该值不在换算范围（脚长 85-350 mm；童款 0-13.5）'; color = '#b4532a';
+    } else if (!shoeOutValid(u.resIdx, F)) {
+      text = '单位换算 · 鞋码换算 · 当前结果单位在该脚长下无对应尺码'; color = '#b4532a';
+    } else {
+      text = '单位换算 · 鞋码换算 · ' + shoeSummary(u.inIdx, u.resIdx, parsed.value);
+    }
+  } else if (parsed.ok) {
+    text = '单位换算 · ' + unitCatName(u.cat) + ' · ' + unitSummary(u.cat, u.inIdx, u.resIdx, parsed.value);
+  } else {
+    text = '单位换算 · ' + unitCatName(u.cat) + ' · 请输入有效数值';
+    color = '#b4532a';
+  }
+  drawPreviewLine(cv, text, color);
+}
+
+// 预览画布单行文字：自动降字号，仍超宽则截断加省略号
+function drawPreviewLine(cv, text, color) {
   const rect = cv.getBoundingClientRect();
   let cssW = Math.round(rect.width || cv.clientWidth || 300);
   let cssH = Math.round(rect.height || cv.clientHeight || 70);
@@ -791,16 +866,6 @@ function drawTriPreviewText(cv, raw, parsed) {
   const ctx = cv.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
-  const res = triSolveRequest(raw, parsed);
-  let text;
-  let color = '#5a4a3a';
-  if (res.ok) {
-    const first = (res.steps || '').split('\n')[0].replace('【已知】', '');
-    text = '△ ' + first;
-  } else {
-    text = '△ ' + (res.summary || '无法求解').replace(/^无法求解：/, '无法求解：');
-    color = '#b4532a';
-  }
   let fs = 15;
   ctx.font = `600 ${fs}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
   while (fs > 10 && ctx.measureText(text).width > cssW - 24) {
@@ -809,7 +874,6 @@ function drawTriPreviewText(cv, raw, parsed) {
   }
   let tw = ctx.measureText(text).width;
   if (tw > cssW - 16) {
-    // 仍超宽则截断并加省略号
     while (text.length > 4 && tw > cssW - 20) {
       text = text.slice(0, -2) + '…';
       tw = ctx.measureText(text).width;
@@ -819,4 +883,329 @@ function drawTriPreviewText(cv, raw, parsed) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, cssW / 2, cssH / 2);
+}
+
+// ---------------- 单位换算（第 7 页签，覆盖小键盘区） ----------------
+const UNIT_GRID_MAX_ROWS = 11;   // 网格最多可见 11 行，超出垂直滚动（与 VB6 一致）
+
+function showUnitPanel() {
+  const box = $('unitLive');
+  if (!box) return;
+  hideTriPanel();   // 三角形面板若在显示，先恢复小键盘，随后再隐藏
+  if (!state.unit.on) {
+    state.unit.on = true;
+    if (!state.unit.inited) {
+      state.unit.inited = true;
+      unitApplyCat(0);   // 首次进入：长度，1 km -> m
+    }
+  }
+  box.classList.remove('hidden');
+  $('keypadGrid').classList.add('hidden');
+  document.querySelector('.actions-row').classList.add('hidden');
+  renderUnitPanel();
+}
+
+function hideUnitPanel() {
+  const box = $('unitLive');
+  if (!box) return;
+  state.unit.on = false;
+  box.classList.add('hidden');
+  $('keypadGrid').classList.remove('hidden');
+  document.querySelector('.actions-row').classList.remove('hidden');
+}
+
+// 应用类别：输入/结果单位与输入值取该类别默认（数据存储默认 1024 MiB -> GB）
+function unitApplyCat(cat) {
+  const total = unitCatCount();
+  const c = ((Number(cat) | 0) % total + total) % total;
+  const d = unitDefaultState(c);
+  state.unit.cat = c;
+  state.unit.inIdx = d.inIdx;
+  state.unit.resIdx = d.resIdx;
+  state.unit.valStr = d.valStr;
+  $('unitVal').value = d.valStr;
+  renderUnitPanel();
+  refreshUnitResult();
+  updatePreview();
+}
+
+// 若当前已显示单位换算结果，改单位/数值后同步刷新步骤与验算
+function refreshUnitResult() {
+  if (state.result && (state.result.kind === 'unit' || state.result.kind === 'unit_error')) {
+    runSolve();
+  }
+  updatePreview();
+}
+
+// 单位换算求解：摘要 + 全单位步骤 + 互逆验算 + 图表 kind='unit'
+function unitSolve() {
+  const u = state.unit;
+  const parsed = unitParseVal(u.valStr);
+  const catName = unitCatName(u.cat);
+  if (!parsed.ok) {
+    return {
+      ok: false, kind: 'unit_error',
+      summary: '请输入有效的数值（可含小数点、负号或 e 记法）',
+      steps: '【单位换算】\n  类别：' + catName + '\n  输入：' + (String(u.valStr || '').trim() || '（空）') + '\n\n请输入有效的数值后再求解，例如 1024、0.5、-40、1e6。',
+      verify: '（等待有效数值）',
+      graph: null
+    };
+  }
+  if (u.cat === unitShoeCat()) {
+    const F = shoeFootFrom(u.inIdx, parsed.value);
+    if (F < 0) {
+      return {
+        ok: false, kind: 'unit_error',
+        summary: '该值不在鞋码换算范围内（脚长 85-350 mm；童款 0-13.5）',
+        steps: shoeStepsText(u.inIdx, u.resIdx, parsed.value),
+        verify: '（等待有效数值）',
+        graph: null
+      };
+    }
+    if (!shoeOutValid(u.resIdx, F)) {
+      return {
+        ok: false, kind: 'unit_error',
+        summary: '当前结果单位在该脚长下无对应尺码，请点右侧有数值的行',
+        steps: shoeStepsText(u.inIdx, u.resIdx, parsed.value),
+        verify: '（等待有效数值）',
+        graph: null
+      };
+    }
+    return {
+      ok: true, kind: 'unit',
+      summary: shoeSummary(u.inIdx, u.resIdx, parsed.value),
+      steps: shoeStepsText(u.inIdx, u.resIdx, parsed.value),
+      verify: shoeVerifyText(u.inIdx, u.resIdx, parsed.value),
+      graph: { kind: 'unit', unit: { cat: u.cat, inIdx: u.inIdx, resIdx: u.resIdx, value: parsed.value } }
+    };
+  }
+  return {
+    ok: true, kind: 'unit',
+    summary: unitSummary(u.cat, u.inIdx, u.resIdx, parsed.value),
+    steps: unitStepsText(u.cat, u.inIdx, u.resIdx, parsed.value),
+    verify: unitVerifyText(u.cat, u.inIdx, u.resIdx, parsed.value),
+    graph: { kind: 'unit', unit: { cat: u.cat, inIdx: u.inIdx, resIdx: u.resIdx, value: parsed.value } }
+  };
+}
+
+function bindUnitLive() {
+  const box = $('unitLive');
+  if (!box) return;
+  const val = $('unitVal');
+  val.addEventListener('input', () => {
+    state.unit.valStr = val.value;
+    renderUnitPanel();
+    updatePreview();
+  });
+  val.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); runSolve(); }
+  });
+  $('unitSwap').addEventListener('click', () => {
+    const u = state.unit;
+    const t = u.inIdx; u.inIdx = u.resIdx; u.resIdx = t;
+    renderUnitPanel();
+    refreshUnitResult();
+  });
+  $('unitPrev').addEventListener('click', () => scrollUnitChips(-1));
+  $('unitNext').addEventListener('click', () => scrollUnitChips(1));
+}
+
+function scrollUnitChips(dir) {
+  const el = $('unitChips');
+  if (!el) return;
+  const step = Math.max(140, el.clientWidth * 0.8);
+  el.scrollBy({ left: dir * step, behavior: 'smooth' });
+}
+
+function buildUnitChips() {
+  const host = $('unitChips');
+  if (host.dataset.built === '1') return;
+  host.innerHTML = '';
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  for (let c = 0; c < unitCatCount(); c++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'uc-chip';
+    btn.dataset.cat = String(c);
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', 'false');
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(20 * dpr);
+    cv.height = Math.round(20 * dpr);
+    cv.setAttribute('aria-hidden', 'true');
+    const lb = document.createElement('span');
+    lb.textContent = unitCatName(c);
+    btn.appendChild(cv);
+    btn.appendChild(lb);
+    btn.addEventListener('click', () => {
+      if (state.unit.cat !== c) unitApplyCat(c);
+    });
+    host.appendChild(btn);
+  }
+  host.dataset.built = '1';
+  $('unitTotal').textContent = '共 ' + unitCatCount() + ' 类';
+}
+
+function renderUnitChips() {
+  const host = $('unitChips');
+  if (!host) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  host.querySelectorAll('.uc-chip').forEach(btn => {
+    const c = Number(btn.dataset.cat);
+    const on = c === state.unit.cat;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    const cv = btn.querySelector('canvas');
+    if (cv) {
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cv.width / dpr, cv.height / dpr);
+      const rgb = unitCatRgb(c);
+      drawUnitIcon(ctx, c, 10, 10, 18, on ? '#ffffff' : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
+    }
+  });
+  // 选中类别滚入可见区（仅当当前不可见时，尽量居中）
+  const act = host.querySelector('.uc-chip.active');
+  if (act) {
+    const l = act.offsetLeft, w = act.offsetWidth;
+    if (l < host.scrollLeft || l + w > host.scrollLeft + host.clientWidth) {
+      host.scrollLeft = Math.max(0, l - Math.max(0, (host.clientWidth - w) / 2));
+    }
+  }
+}
+
+function renderUnitPanel() {
+  const u = state.unit;
+  const box = $('unitLive');
+  if (!u.on || !box || box.classList.contains('hidden')) return;
+  buildUnitChips();
+  renderUnitChips();
+  const n = unitCatNum(u.cat);
+  const parsed = unitParseVal(u.valStr);
+  const val = parsed.ok ? parsed.value : 0;
+  const isShoe = u.cat === unitShoeCat();
+  const shoeF = (isShoe && parsed.ok) ? shoeFootFrom(u.inIdx, val) : -1;
+  const shoeInOk = isShoe && shoeF >= 0;
+  const shoeResOk = isShoe && shoeInOk && shoeOutValid(u.resIdx, shoeF);
+  $('unitInUnit').textContent = unitLabel(u.cat, u.inIdx);
+  $('unitResUnit').textContent = unitLabel(u.cat, u.resIdx);
+  const rvEl = $('unitResVal');
+  if (isShoe) {
+    rvEl.textContent = shoeResOk ? shoeOutText(u.resIdx, shoeF) : '—';
+    rvEl.classList.toggle('bad', !shoeResOk);
+  } else {
+    rvEl.textContent = parsed.ok ? unitFmt(unitConvert(u.cat, u.inIdx, u.resIdx, val)) : '—';
+    rvEl.classList.toggle('bad', !parsed.ok);
+  }
+
+  // 左列：输入单位（可滚动）
+  const list = $('unitInList');
+  list.innerHTML = '';
+  for (let i = 0; i < n; i++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'unit-row' + (i === u.inIdx ? ' sel' : '');
+    b.setAttribute('role', 'option');
+    b.setAttribute('aria-selected', i === u.inIdx ? 'true' : 'false');
+    b.dataset.idx = String(i);
+    const nm = document.createElement('span');
+    nm.className = 'u-name';
+    nm.textContent = unitLabel(u.cat, i);
+    b.appendChild(nm);
+    if (i === u.inIdx) {
+      const mk = document.createElement('span');
+      mk.className = 'u-mark';
+      mk.textContent = '√';
+      b.appendChild(mk);
+    }
+    b.addEventListener('click', () => {
+      if (u.inIdx === i) return;
+      u.inIdx = i;
+      renderUnitPanel();
+      refreshUnitResult();
+    });
+    list.appendChild(b);
+  }
+
+  // 右网格：列数规则同 VB6（≤8 → 1 列；≤16 → 2 列；其余 3 列，但每列 < 240px 回退 2 列）
+  // 鞋码类（11 项含灰字公式）：每列可用宽 ≥ 230px 时 2 列（2×6），否则 1 列（1×11，全部可见无需滚动）
+  const wrap = $('unitGridWrap');
+  const availW = Math.max(200, wrap.clientWidth - 6);
+  let cols;
+  if (isShoe) {
+    cols = availW / 2 >= 230 ? 2 : 1;
+  } else if (n <= 8) {
+    cols = 1;
+  } else if (n <= 16) {
+    cols = 2;
+  } else {
+    cols = availW / 3 >= 240 ? 3 : 2;
+  }
+  const rows = Math.ceil(n / cols);
+  const visRows = Math.min(rows, UNIT_GRID_MAX_ROWS);
+  u.cols = cols; u.rows = rows; u.visRows = visRows;
+  const grid = $('unitGrid');
+  grid.innerHTML = '';
+  grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  grid.style.gridTemplateRows = `repeat(${rows}, 28px)`;
+  const boxH = visRows * 28 + 10;
+  wrap.style.height = boxH + 'px';
+  list.style.height = boxH + 'px';
+  for (let i = 0; i < n; i++) {
+    const rowIdx = i % rows;
+    const colIdx = Math.floor(i / rows);
+    const b = document.createElement('button');
+    b.type = 'button';
+    let cls = 'unit-cell';
+    if (rowIdx % 2 === 1) cls += ' zebra';
+    if (i === u.resIdx) cls += ' sel';
+    if (colIdx > 0 && rowIdx === 0) cls += ' col-start';
+    const nm = document.createElement('span');
+    nm.className = 'u-name';
+    nm.textContent = unitLabel(u.cat, i);
+    if (isShoe) {
+      const cellOk = shoeInOk && shoeOutValid(i, shoeF);
+      if (!cellOk) cls += ' na';
+      b.className = cls;
+      b.dataset.idx = String(i);
+      const vals = document.createElement('span');
+      vals.className = 'u-vals';
+      const vv = document.createElement('span');
+      vv.className = 'u-val';
+      const vs = cellOk ? shoeOutText(i, shoeF) : '—';
+      vv.textContent = (i === u.resIdx && cellOk) ? '√ ' + vs : vs;
+      vals.appendChild(vv);
+      if (shoeInOk) {
+        const fs = document.createElement('span');
+        fs.className = 'u-form';
+        fs.textContent = shoeFormulaText(i, shoeF);
+        vals.appendChild(fs);
+      }
+      b.appendChild(nm);
+      b.appendChild(vals);
+      b.addEventListener('click', () => {
+        if (!shoeInOk || !shoeOutValid(i, shoeF)) return;
+        if (u.resIdx === i) return;
+        u.resIdx = i;
+        renderUnitPanel();
+        refreshUnitResult();
+      });
+    } else {
+      b.className = cls;
+      b.dataset.idx = String(i);
+      const vv = document.createElement('span');
+      vv.className = 'u-val';
+      const vs = parsed.ok ? unitFmt(unitConvert(u.cat, u.inIdx, i, val)) : '—';
+      vv.textContent = i === u.resIdx ? '√ ' + vs : vs;
+      b.appendChild(nm);
+      b.appendChild(vv);
+      b.addEventListener('click', () => {
+        if (u.resIdx === i) return;
+        u.resIdx = i;
+        renderUnitPanel();
+        refreshUnitResult();
+      });
+    }
+    grid.appendChild(b);
+  }
 }

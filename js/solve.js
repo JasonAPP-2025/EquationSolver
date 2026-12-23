@@ -5,8 +5,8 @@ import {
   polyScale, polyEvalReal, polyEvalComplex, polyToString, fmtNum, fmtComplex,
   describeCalc, astToText, FUNCS, normalizeInput, isConstNode, constValue, relDisplay,
   hasDmsLiteral
-} from './expr.js?v=1.5';
-import { parseTriInput, triSolveRequest } from './triangle.js?v=1.5';
+} from './expr.js?v=1.7';
+import { parseTriInput, triSolveRequest } from './triangle.js?v=1.7';
 
 // ---------------- 通用工具 ----------------
 function splitTopLevel(text) {
