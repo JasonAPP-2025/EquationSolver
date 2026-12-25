@@ -1,6 +1,6 @@
 // 2D 数学排版：公式预览、按键图标、多方程预览
 // 使用 Canvas 2D 自绘：折线根号 + 横线、上下分数、上标、斜体变量、多段自动换行
-import { parseExpression, fmtNum, normalizeInput, FUNCS, relDisplay } from './expr.js?v=1.8';
+import { parseExpression, fmtNum, normalizeInput, FUNCS, relDisplay } from './expr.js?v=1.9';
 
 const FONT_FAMILY = 'Cambria, "Cambria Math", "Times New Roman", "Songti SC", serif';
 const BASE_SIZE = 30; // 排版基准字号（px），绘制时整体缩放

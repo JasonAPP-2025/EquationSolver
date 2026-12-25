@@ -1,5 +1,5 @@
 // 三角形计算：已知量解析、SSS/SAS/ASA/AAS/SSA 求解（含两解）、步骤/验算
-import { parseExpression, evalReal, collectVars, fmtNum } from './expr.js?v=1.8';
+import { parseExpression, evalReal, collectVars, fmtNum } from './expr.js?v=1.9';
 
 const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;

@@ -1,18 +1,18 @@
 // 界面交互：小键盘、2D 预览、求解结果、提示卡片、复制、函数图像
-import { solveRequest } from './solve.js?v=1.8';
-import { renderPreview, renderKeyIcon } from './preview.js?v=1.8';
-import { GraphController } from './graph.js?v=1.8';
-import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.8';
-import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.8';
-import { parseTriInput, triSolveRequest } from './triangle.js?v=1.8';
+import { solveRequest } from './solve.js?v=1.9';
+import { renderPreview, renderKeyIcon } from './preview.js?v=1.9';
+import { GraphController } from './graph.js?v=1.9';
+import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.9';
+import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.9';
+import { parseTriInput, triSolveRequest } from './triangle.js?v=1.9';
 import {
   unitCatCount, unitCatName, unitCatRgb, unitCatNum, unitLabel, unitDefaultState, unitShoeCat,
   unitConvert, unitFmt, unitParseVal, unitSummary, unitStepsText, unitVerifyText, drawUnitIcon, UNIT_CATS
-} from './units.js?v=1.8';
+} from './units.js?v=1.9';
 import {
   shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText,
   shoeSummary, shoeStepsText, shoeVerifyText
-} from './shoe.js?v=1.8';
+} from './shoe.js?v=1.9';
 
 const $ = (id) => document.getElementById(id);
 
@@ -40,6 +40,7 @@ const state = {
 };
 
 let graphCtl = null;
+let updaterApi = null;
 
 // ---------------- 初始化 ----------------
 document.addEventListener('pointerdown', (e) => { state.lastPointerType = e.pointerType || ''; }, true);
@@ -56,7 +57,7 @@ function init() {
   bindTriLive();
   bindUnitLive();
   updatePreview();
-  registerSW();
+  initUpdate();
   observeResize();
 }
 
@@ -520,14 +521,73 @@ function initGraph() {
   });
 }
 
-// ---------------- PWA ----------------
-function registerSW() {
+// ---------------- PWA：仅回到前台时检查更新，发现新版本弹横幅，点击才刷新 ----------------
+function initUpdate() {
+  const banner = $('updateBanner');
+  updaterApi = {
+    state: () => ({ banner: !!(banner && !banner.hidden), waiting: false, hasController: false })
+  };
   if (!('serviceWorker' in navigator)) return;
   const proto = location.protocol;
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if (proto !== 'https:' && !local) return; // 局域网 http 下浏览器不允许注册 SW
+  if (!banner) return;
+  const btnUpdate = banner.querySelector('.ub-action');
+  const btnClose = banner.querySelector('.ub-close');
+  let reg = null;
+  let reloading = false;
+  const show = () => { banner.hidden = false; };
+  const hide = () => { banner.hidden = true; };
+  const watchWorker = (worker) => {
+    if (!worker) return;
+    const onState = () => {
+      if (worker.state === 'installed' && navigator.serviceWorker.controller) show();
+    };
+    onState();
+    worker.addEventListener('statechange', onState);
+  };
+  const bindRegistration = (r) => {
+    reg = r;
+    if (r.waiting) show();
+    if (r.installing) watchWorker(r.installing);
+    r.addEventListener('updatefound', () => watchWorker(r.installing));
+  };
+  const checkForUpdate = () => {
+    if (!navigator.onLine || !reg) return;
+    reg.update().then(() => { if (reg.waiting) show(); }).catch(() => {});
+  };
+  const applyUpdate = () => {
+    if (reloading) return;
+    const worker = reg && (reg.waiting || reg.installing);
+    if (!worker) { reloading = true; location.reload(); return; }
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloading) return;
+      reloading = true;
+      location.reload();
+    }, { once: true });
+    const skip = () => worker.postMessage({ type: 'SKIP_WAITING' });
+    if (worker.state === 'installed') skip();
+    else {
+      const onState = () => {
+        if (worker.state === 'installed') { worker.removeEventListener('statechange', onState); skip(); }
+      };
+      worker.addEventListener('statechange', onState);
+    }
+  };
+  btnUpdate.addEventListener('click', applyUpdate);
+  btnClose.addEventListener('click', hide);
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then(bindRegistration)
+      .catch(() => {});
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkForUpdate();
+  });
+  updaterApi.state = () => ({
+    banner: !banner.hidden,
+    waiting: !!(reg && reg.waiting),
+    hasController: !!navigator.serviceWorker.controller
   });
 }
 
@@ -548,7 +608,8 @@ window.__eqApp = {
   setTab: (idx) => setActiveTab(idx),
   setFormula: (f, v = 'x') => { $('formula').value = f; $('vars').value = v; updatePreview(); },
   updatePreview,
-  buildKeyDefs
+  buildKeyDefs,
+  updater: () => updaterApi && updaterApi.state()
 };
 
 // ---------------- 三角形实时图（覆盖小键盘区） ----------------
