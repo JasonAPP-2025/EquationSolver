@@ -2,6 +2,12 @@
 
 > 由 VB6 版「方程求解 - 分步求解器」完整移植的纯前端 Web 应用：无需 Mac、Xcode 或 Apple 开发者账号。用 iPad Safari 打开后可“添加到主屏幕”，以独立全屏窗口运行；部署到 HTTPS（如 GitHub Pages）后支持离线使用。
 
+## 自动更新与一键部署
+
+- 回到前台时页面后台检查 `sw.js` 是否有新版本；发现新版本在底部弹出「发现新版本 · 立即更新」横幅，点击后才激活新 SW 并刷新
+- 一键部署：双击项目根目录 `deploy.bat`（调用 `doc\deploy-github-pages.ps1`，自动跑测试后发布到 https://jasonapp-2025.github.io/EquationSolver/ ）
+- 说明：`manifest` 里的图标 / 主屏名称 / 主题色由 iOS 缓存，修改这些仍需重新添加到主屏幕；页面内容更新不受影响
+
 ## 界面预览
 
 | 横屏（iPad 横屏） | 竖屏（iPad 竖屏） |

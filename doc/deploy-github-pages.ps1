@@ -364,7 +364,7 @@ $cacheMarker = ""
 $swFile = Join-Path $ProjectDir "sw.js"
 if (Test-Path -LiteralPath $swFile) {
   $swText = [System.IO.File]::ReadAllText($swFile, [System.Text.Encoding]::UTF8)
-  if ($swText -match "const\s+CACHE\s*=\s*['""]([^'""]+)['""]") {
+  if ($swText -match "(?:const|var)\s+(?:CACHE|CACHE_NAME|CACHE_VERSION)\s*=\s*['""]([^'""]+)['""]") {
     $cacheMarker = $Matches[1]
   }
 }
@@ -381,7 +381,8 @@ for ($i = 0; $i -lt 24; $i++) {
       $ready = $true
       break
     }
-    $swResult = Invoke-Native -FilePath "curl.exe" -Arguments @("-sS", "-m", "20", ($url + "sw.js")) -Capture
+    $swUrl = $url + "sw.js?deploy_check=" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $swResult = Invoke-Native -FilePath "curl.exe" -Arguments @("-sS", "-m", "20", $swUrl) -Capture
     $liveSw = ($swResult.Output -join "`n")
     if ($liveSw -like "*$cacheMarker*") {
       $ready = $true
