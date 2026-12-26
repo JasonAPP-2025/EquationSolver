@@ -1,7 +1,7 @@
 // 函数图像：网格、坐标轴、刻度、曲线、根标记；滚轮/双指缩放、拖动平移、复位
-import { fmtNum } from './expr.js?v=1.9';
-import { unitCatNum, unitCatName, unitLabel, unitConvert, unitFmt, unitSummary, unitShoeCat } from './units.js?v=1.9';
-import { shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText, shoeSummary, shoeGraphRow } from './shoe.js?v=1.9';
+import { fmtNum } from './expr.js?v=1.10';
+import { unitCatNum, unitCatName, unitLabel, unitConvert, unitFmt, unitSummary, unitShoeCat } from './units.js?v=1.10';
+import { shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText, shoeSummary, shoeGraphRow } from './shoe.js?v=1.10';
 
 const COL = {
   bg: '#ffffff',

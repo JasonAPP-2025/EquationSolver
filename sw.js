@@ -1,5 +1,5 @@
 // 离线缓存 Service Worker
-const CACHE = 'equation-solver-v9';
+const CACHE = 'equation-solver-v10';
 const ASSETS = [
   './',
   './index.html',

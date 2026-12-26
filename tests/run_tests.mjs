@@ -636,13 +636,15 @@ console.log('== 7. 函数图像视野与资产 ==');
   chk('sw cached assets exist', swOk, assets.join(','));
   chk('sw has install/activate/fetch', sw.includes("addEventListener('install'") && sw.includes("addEventListener('activate'") && sw.includes("addEventListener('fetch'"));
   // 缓存治理：入口与模块导入带 ?v= 版本参数，SW 网络优先且绕过 HTTP 缓存
-  chk('html versioned app.js/css', html.includes('js/app.js?v=1.9') && html.includes('css/app.css?v=1.9'));
-  chk('brand-ver v1.9', html.includes('brand-ver">v1.9 · 2026-12-25'));
-  chk('sw cache v9 + no-store', sw.includes("equation-solver-v9") && sw.includes("js/units.js") && sw.includes("js/shoe.js") && sw.includes("cache: 'no-store'") && sw.includes('ignoreSearch: true'));
+  chk('html versioned app.js/css', html.includes('js/app.js?v=1.10') && html.includes('css/app.css?v=1.10'));
+  chk('brand-ver v1.10', html.includes('brand-ver">v1.10 · 2026-12-26'));
+  chk('sw cache v10 + no-store', sw.includes("equation-solver-v10") && sw.includes("js/units.js") && sw.includes("js/shoe.js") && sw.includes("cache: 'no-store'") && sw.includes('ignoreSearch: true'));
+  chk('formula input hides system keyboard for custom keypad', html.includes('id="formula"') && html.includes('inputmode="none"'));
   chk('update banner markup', html.includes('id="updateBanner"') && html.includes('立即更新') && html.includes('发现新版本'));
   chk('sw waits for SKIP_WAITING', sw.includes('SKIP_WAITING') && !sw.includes('.then(() => self.skipWaiting())'));
   const appSrc = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
   chk('updater checks on visibilitychange only', appSrc.includes('visibilitychange') && appSrc.includes('initUpdate') && appSrc.includes('SKIP_WAITING') && !appSrc.includes('setInterval'));
+  chk('keypad focuses formula with inputmode none', appSrc.includes('focusFormulaForPad') && appSrc.includes("setAttribute('inputmode', 'none')") && appSrc.includes("setAttribute('inputmode', 'text')"));
   const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
   let impOk = true, impBad = [];
   for (const f of jsFiles) {

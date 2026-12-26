@@ -14,7 +14,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
-  <link rel="stylesheet" href="css/app.css?v=1.9">
+  <link rel="stylesheet" href="css/app.css?v=1.10">
 </head>
 <body>
   <div class="app-shell">
@@ -22,7 +22,7 @@
       <div class="brand">
         <img class="brand-icon" src="icons/icon-192.png" alt="" width="46" height="46">
         <div class="brand-text">
-          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.9 · 2026-12-25</span></h1>
+          <h1>方程求解 <span class="brand-sub">分步求解器</span><span class="brand-ver">v1.10 · 2026-12-26</span></h1>
           <p>输入方程、不等式、表达式或三角形已知量，或切换「单位换算」，查看 2D 预览、解题步骤、验算与图像</p>
         </div>
       </div>
@@ -40,7 +40,7 @@
             <span class="field-hint">点右侧【求解】开始 · 多个方程用逗号分隔</span>
           </div>
           <div class="formula-row">
-            <input id="formula" class="formula-input" type="text" inputmode="text"
+            <input id="formula" class="formula-input" type="text" inputmode="none"
                    autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
                    placeholder="例如：x^2 - 5x + 6 = 0" aria-label="方程或表达式">
             <button type="button" id="btnSolve" class="btn btn-primary solve-btn">求解</button>
@@ -231,6 +231,6 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=1.9"></script>
+  <script type="module" src="js/app.js?v=1.10"></script>
 </body>
 </html>

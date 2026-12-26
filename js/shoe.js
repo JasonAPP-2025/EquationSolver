@@ -4,7 +4,7 @@
 // 童款：US童 = 3*F[in]-9.75、英码童款 = 3*F[in]-10；C = 儿童码(<=13.5)，Y = 青少年码(数字同男款 1..7)。
 // 单位顺序（0..10）：脚长(mm)(Mondopoint)、欧码(EU)、英码(UK)、英码童款(UK Kids)、美码男款(US Men)、
 //   美码女款(US Women)、美码童款(US Kids)、日码(cm)(JP)、韩国(mm)(KR)、中国鞋号(mm)(GB/T)、中国“码”
-import { unitLabel, unitFmt, unitShoeCat } from './units.js?v=1.9';
+import { unitLabel, unitFmt, unitShoeCat } from './units.js?v=1.10';
 
 export const SHOE_F_MIN = 85;
 export const SHOE_F_MAX = 350;

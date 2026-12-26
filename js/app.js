@@ -1,18 +1,18 @@
 // 界面交互：小键盘、2D 预览、求解结果、提示卡片、复制、函数图像
-import { solveRequest } from './solve.js?v=1.9';
-import { renderPreview, renderKeyIcon } from './preview.js?v=1.9';
-import { GraphController } from './graph.js?v=1.9';
-import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.9';
-import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.9';
-import { parseTriInput, triSolveRequest } from './triangle.js?v=1.9';
+import { solveRequest } from './solve.js?v=1.10';
+import { renderPreview, renderKeyIcon } from './preview.js?v=1.10';
+import { GraphController } from './graph.js?v=1.10';
+import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.10';
+import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.10';
+import { parseTriInput, triSolveRequest } from './triangle.js?v=1.10';
 import {
   unitCatCount, unitCatName, unitCatRgb, unitCatNum, unitLabel, unitDefaultState, unitShoeCat,
   unitConvert, unitFmt, unitParseVal, unitSummary, unitStepsText, unitVerifyText, drawUnitIcon, UNIT_CATS
-} from './units.js?v=1.9';
+} from './units.js?v=1.10';
 import {
   shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText,
   shoeSummary, shoeStepsText, shoeVerifyText
-} from './shoe.js?v=1.9';
+} from './shoe.js?v=1.10';
 
 const $ = (id) => document.getElementById(id);
 
@@ -31,6 +31,7 @@ const state = {
   suppressClickUntil: 0,
   lastResultLabel: '',
   lastPointerType: '',
+  formulaCaret: 0,
   triHidden: false,
   triHiddenRaw: '',
   triSol: 1,
@@ -239,6 +240,33 @@ function hideTip() {
 }
 
 // ---------------- 公式输入与选区套用 ----------------
+// iPad 上聚焦 text input 会弹出系统虚拟键盘；小键盘操作时用 inputmode="none" 聚焦，
+// 保留光标与选区但不弹键盘；只有用户直接点输入框（pointerdown）才切回 text 唤起键盘。
+function focusFormulaForPad(inp) {
+  if (document.activeElement === inp && inp.getAttribute('inputmode') === 'none') return;
+  if (document.activeElement === inp) inp.blur();
+  inp.setAttribute('inputmode', 'none');
+  inp.focus({ preventScroll: true });
+}
+function formulaSelection(inp) {
+  const len = inp.value.length;
+  if (document.activeElement === inp) {
+    let s = inp.selectionStart;
+    let e = inp.selectionEnd;
+    if (s === null || s === undefined) s = state.formulaCaret;
+    if (e === null || e === undefined) e = s;
+    s = Math.max(0, Math.min(len, s));
+    e = Math.max(s, Math.min(len, e));
+    return [s, e];
+  }
+  const pos = Math.max(0, Math.min(len, state.formulaCaret));
+  return [pos, pos];
+}
+function setFormulaCaret(inp, start, end) {
+  state.formulaCaret = start;
+  try { inp.setSelectionRange(start, end === undefined ? start : end); } catch {}
+}
+
 function bindFormula() {
   const inp = $('formula');
   inp.addEventListener('input', updatePreview);
@@ -254,7 +282,26 @@ function bindFormula() {
   $('vars').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); runSolve(); }
   });
-  $('formula').addEventListener('blur', () => hideTip());
+  const syncCaret = () => {
+    if (document.activeElement === inp) {
+      const s = inp.selectionStart;
+      if (s !== null && s !== undefined) state.formulaCaret = s;
+    }
+  };
+  ['input', 'click', 'keyup', 'select', 'focus', 'touchend'].forEach((ev) => {
+    inp.addEventListener(ev, syncCaret, { passive: true });
+  });
+  // 只有用户直接点输入框时才唤起系统键盘（同步 focus，保留用户手势）
+  inp.addEventListener('pointerdown', () => {
+    if (inp.getAttribute('inputmode') === 'none') {
+      inp.setAttribute('inputmode', 'text');
+      if (document.activeElement === inp) {
+        inp.blur();
+        inp.focus({ preventScroll: true });
+      }
+    }
+  });
+  inp.addEventListener('blur', () => hideTip());
   window.addEventListener('scroll', hideTip, { passive: true });
   window.addEventListener('resize', hideTip);
 }
@@ -264,50 +311,44 @@ function insertToken(slot) {
   if (!def) return;
   const inp = $('formula');
   const text = inp.value;
-  let start = inp.selectionStart;
-  let end = inp.selectionEnd;
-  if (start === null || start === undefined) start = text.length;
-  if (end === null || end === undefined) end = start;
+  const [start, end] = formulaSelection(inp);
   const res = applyToken(text, start, end, def);
   inp.value = res.text;
-  inp.focus({ preventScroll: true });
-  try { inp.setSelectionRange(res.caret, res.caret); } catch {}
+  focusFormulaForPad(inp);
+  setFormulaCaret(inp, res.caret);
   updatePreview();
 }
 
 function moveCaret(dir) {
   const inp = $('formula');
-  let s = inp.selectionStart ?? inp.value.length;
-  let e = inp.selectionEnd ?? s;
-  if (s !== e) {
-    const pos = dir < 0 ? s : e;
-    try { inp.setSelectionRange(pos, pos); } catch {}
-  } else {
-    const pos = Math.max(0, Math.min(inp.value.length, s + dir));
-    try { inp.setSelectionRange(pos, pos); } catch {}
-  }
-  inp.focus({ preventScroll: true });
+  const [s, e] = formulaSelection(inp);
+  let pos;
+  if (s !== e) pos = dir < 0 ? s : e;
+  else pos = Math.max(0, Math.min(inp.value.length, s + dir));
+  focusFormulaForPad(inp);
+  setFormulaCaret(inp, pos);
 }
 
 function backspace() {
   const inp = $('formula');
-  let s = inp.selectionStart ?? inp.value.length;
-  let e = inp.selectionEnd ?? s;
+  const [s0, e0] = formulaSelection(inp);
+  let s = s0;
+  let e = e0;
   if (s === e) {
     if (s <= 0) return;
     s -= 1;
   }
   inp.value = inp.value.slice(0, s) + inp.value.slice(e);
-  inp.focus({ preventScroll: true });
-  try { inp.setSelectionRange(s, s); } catch {}
+  focusFormulaForPad(inp);
+  setFormulaCaret(inp, s);
   updatePreview();
 }
 
 function clearFormula() {
   const inp = $('formula');
   inp.value = '';
-  inp.focus({ preventScroll: true });
-  try { inp.setSelectionRange(0, 0); } catch {}
+  focusFormulaForPad(inp);
+  setFormulaCaret(inp, 0);
   updatePreview();
 }
 
@@ -354,7 +395,12 @@ function bindExamples() {
   document.querySelectorAll('#exampleChips .chip').forEach(chip => {
     chip.addEventListener('click', () => {
       if (state.activeTab === 6) setActiveTab(0);
-      $('formula').value = chip.dataset.formula || '';
+      const fInp = $('formula');
+      fInp.value = chip.dataset.formula || '';
+      state.formulaCaret = fInp.value.length;
+      if (document.activeElement === fInp) {
+        try { fInp.setSelectionRange(state.formulaCaret, state.formulaCaret); } catch {}
+      }
       $('vars').value = chip.dataset.vars || 'x';
       updatePreview();
       runSolve();
