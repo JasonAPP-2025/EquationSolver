@@ -1,18 +1,18 @@
 // 界面交互：小键盘、2D 预览、求解结果、提示卡片、复制、函数图像
-import { solveRequest } from './solve.js?v=1.10';
-import { renderPreview, renderKeyIcon } from './preview.js?v=1.10';
-import { GraphController } from './graph.js?v=1.10';
-import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.10';
-import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.10';
-import { parseTriInput, triSolveRequest } from './triangle.js?v=1.10';
+import { solveRequest } from './solve.js?v=1.11';
+import { renderPreview, renderKeyIcon } from './preview.js?v=1.11';
+import { GraphController } from './graph.js?v=1.11';
+import { buildKeyDefs, ACTION_TIPS as ACTION_TIPS_IMPORT } from './keys.js?v=1.11';
+import { applyToken, isSimpleSelection as isSimpleSel } from './input-ops.js?v=1.11';
+import { parseTriInput, triSolveRequest } from './triangle.js?v=1.11';
 import {
   unitCatCount, unitCatName, unitCatRgb, unitCatNum, unitLabel, unitDefaultState, unitShoeCat,
   unitConvert, unitFmt, unitParseVal, unitSummary, unitStepsText, unitVerifyText, drawUnitIcon, UNIT_CATS
-} from './units.js?v=1.10';
+} from './units.js?v=1.11';
 import {
   shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText,
   shoeSummary, shoeStepsText, shoeVerifyText
-} from './shoe.js?v=1.10';
+} from './shoe.js?v=1.11';
 
 const $ = (id) => document.getElementById(id);
 
@@ -655,6 +655,7 @@ window.__eqApp = {
   setFormula: (f, v = 'x') => { $('formula').value = f; $('vars').value = v; updatePreview(); },
   updatePreview,
   buildKeyDefs,
+  getGraphView: () => (graphCtl && graphCtl.view ? { ...graphCtl.view } : null),
   updater: () => updaterApi && updaterApi.state()
 };
 

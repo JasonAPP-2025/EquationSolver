@@ -1,7 +1,7 @@
 // 函数图像：网格、坐标轴、刻度、曲线、根标记；滚轮/双指缩放、拖动平移、复位
-import { fmtNum } from './expr.js?v=1.10';
-import { unitCatNum, unitCatName, unitLabel, unitConvert, unitFmt, unitSummary, unitShoeCat } from './units.js?v=1.10';
-import { shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText, shoeSummary, shoeGraphRow } from './shoe.js?v=1.10';
+import { fmtNum } from './expr.js?v=1.11';
+import { unitCatNum, unitCatName, unitLabel, unitConvert, unitFmt, unitSummary, unitShoeCat } from './units.js?v=1.11';
+import { shoeFootFrom, shoeOutValid, shoeOutText, shoeFormulaText, shoeSummary, shoeGraphRow } from './shoe.js?v=1.11';
 
 const COL = {
   bg: '#ffffff',
@@ -166,7 +166,8 @@ export class GraphController {
       if (this.pointers.size === 2) {
         const p = this.pinchInfo();
         if (this.lastPinch && p) {
-          const factor = this.lastPinch.dist / Math.max(1, p.dist);
+          // 双指张开（dist 变大）→ factor>1 → 放大；捏合 → 缩小
+          const factor = p.dist / Math.max(1, this.lastPinch.dist);
           const rectW = rect.width, rectH = rect.height;
           const m = this.margins(rectW, rectH);
           const plotW = rectW - m.l - m.r, plotH = rectH - m.t - m.b;
@@ -212,7 +213,8 @@ export class GraphController {
       e.preventDefault();
       const rect = c.getBoundingClientRect();
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
-      const factor = e.deltaY > 0 ? 1.12 : 1 / 1.12;
+      // 滚轮向下（deltaY>0）缩小，向上放大；与地图/浏览器缩放方向一致
+      const factor = e.deltaY > 0 ? 1 / 1.12 : 1.12;
       this.zoomAtView(factor, x, y, rect.width, rect.height);
       this.draw();
     }, { passive: false });
